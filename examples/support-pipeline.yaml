@@ -1,0 +1,41 @@
+# Synthetic support tickets -> reviewed, redacted, split chat dataset.
+# Run:  python scripts/make_sample_data.py examples/tickets.csv
+#       atalla pipeline run examples/support-pipeline.yaml
+schema_version: "1.0"
+pipeline_id: support-readiness
+datasets:
+  - {id: tickets, path: tickets.csv, format: csv}
+nodes:
+  - {id: load, op: load, params: {dataset: tickets}}
+  - {id: profile, op: profile}
+  - {id: dedupe, op: dedupe_exact}
+  - {id: normalize, op: normalize_text, params: {columns: [customer_message, agent_reply]}}
+  - {id: redact, op: redact_pii, params: {columns: [customer_message, agent_reply]}}
+  - id: quality
+    op: validate
+    params:
+      rules:
+        - {column: agent_reply, rule: not_blank}
+  - {id: split, op: split, params: {text_column: customer_message, seed: 7}}
+  - {id: tokens, op: count_tokens, params: {column: customer_message}}
+  - {id: clean, op: export, params: {path: exports/support-clean.parquet}}
+  - id: chat
+    op: format_sft
+    params:
+      instruction_column: customer_message
+      response_column: agent_reply
+      keep: [split]
+  - {id: sft, op: export, params: {path: exports/support-chat.jsonl}}
+edges:
+  - {source: load, target: profile}
+  - {source: profile, target: dedupe}
+  - {source: dedupe, target: normalize}
+  - {source: normalize, target: redact}
+  - {source: redact, target: quality}
+  - {source: quality, target: split}
+  - {source: split, target: tokens}
+  - {source: tokens, target: clean}
+  - {source: tokens, target: chat}
+  - {source: chat, target: sft}
+security:
+  allow_overwrite: true

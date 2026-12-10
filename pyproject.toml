@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "atalla-ai"
+version = "0.1.0a1"
+description = "Local-first AI data engineering: profile, clean, deduplicate, redact and prepare datasets"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.13,<3.14"
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+  "duckdb>=1.5.6,<1.6",
+  "polars>=2.0,<3",
+  "pyarrow>=24",
+  "pydantic>=2.11,<3",
+  "sqlglot>=30,<31",
+  "typer>=0.24",
+  "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+ai = ["tokenizers>=0.22", "tiktoken>=0.9"]
+cloud = ["huggingface_hub>=2.2,<3"]
+mcp = ["mcp>=2.3,<3"]
+marimo = ["marimo>=0.26,<0.27"]
+# Candidate only: not installed or tested by this project yet.
+gpu = ["cudf-cu13==26.10.*"]
+dev = ["pytest>=9", "build>=1.2", "jsonschema>=4.23"]
+
+[project.scripts]
+atalla = "atalla.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Atalla-AI/atalla"
+Documentation = "https://atalla-ai.github.io/"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/atalla"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

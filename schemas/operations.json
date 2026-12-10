@@ -1,0 +1,1114 @@
+{
+  "operations": [
+    {
+      "experimental": false,
+      "inputs": [],
+      "name": "load",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset"
+        ],
+        "title": "LoadParams",
+        "type": "object"
+      },
+      "summary": "Read a declared dataset"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "profile",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "NoParams",
+        "type": "object"
+      },
+      "summary": "Column statistics and missing values"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "filter",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "ge",
+              "lt",
+              "le",
+              "contains",
+              "in",
+              "not_null",
+              "is_null"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "value": {
+            "default": null,
+            "title": "Value"
+          }
+        },
+        "required": [
+          "column",
+          "op"
+        ],
+        "title": "FilterParams",
+        "type": "object"
+      },
+      "summary": "Keep rows matching a condition"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "left",
+          "type": "table"
+        },
+        {
+          "name": "right",
+          "type": "table"
+        }
+      ],
+      "name": "join",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "how": {
+            "default": "inner",
+            "enum": [
+              "inner",
+              "left",
+              "semi",
+              "anti",
+              "full"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "on": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "On",
+            "type": "array"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "JoinParams",
+        "type": "object"
+      },
+      "summary": "Join two tables on key columns"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "left",
+          "type": "table"
+        },
+        {
+          "name": "right",
+          "type": "table"
+        }
+      ],
+      "name": "union",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "NoParams",
+        "type": "object"
+      },
+      "summary": "Stack two tables with the same columns"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "aggregate",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "$defs": {
+          "Aggregation": {
+            "additionalProperties": false,
+            "properties": {
+              "alias": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Alias"
+              },
+              "column": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Column"
+              },
+              "function": {
+                "enum": [
+                  "count",
+                  "sum",
+                  "mean",
+                  "min",
+                  "max",
+                  "n_unique",
+                  "median"
+                ],
+                "title": "Function",
+                "type": "string"
+              }
+            },
+            "required": [
+              "function"
+            ],
+            "title": "Aggregation",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "aggregations": {
+            "items": {
+              "$ref": "#/$defs/Aggregation"
+            },
+            "minItems": 1,
+            "title": "Aggregations",
+            "type": "array"
+          },
+          "group_by": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Group By",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_by",
+          "aggregations"
+        ],
+        "title": "AggregateParams",
+        "type": "object"
+      },
+      "summary": "Group and summarize"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "sql",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "One SELECT over the table named input",
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "SqlParams",
+        "type": "object"
+      },
+      "summary": "Run one restricted DuckDB SELECT"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "normalize_text",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "collapse_whitespace": {
+            "default": true,
+            "title": "Collapse Whitespace",
+            "type": "boolean"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Columns"
+          },
+          "form": {
+            "default": "NFC",
+            "enum": [
+              "NFC",
+              "NFKC"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
+          "lowercase": {
+            "default": false,
+            "title": "Lowercase",
+            "type": "boolean"
+          }
+        },
+        "title": "NormalizeParams",
+        "type": "object"
+      },
+      "summary": "Unicode and whitespace normalization"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "dedupe_exact",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Columns"
+          }
+        },
+        "title": "DedupeParams",
+        "type": "object"
+      },
+      "summary": "Remove exact duplicates"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "dedupe_near",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "threshold": {
+            "default": 0.8,
+            "maximum": 1.0,
+            "minimum": 0.5,
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "NearDedupeParams",
+        "type": "object"
+      },
+      "summary": "Remove lexical near-duplicates (MinHash)"
+    },
+    {
+      "experimental": true,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "dedupe_embedding",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "threshold": {
+            "default": 0.95,
+            "maximum": 1.0,
+            "minimum": 0.5,
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "EmbeddingDedupeParams",
+        "type": "object"
+      },
+      "summary": "Remove similar rows using a provided embedding column"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "detect_pii",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Columns"
+          },
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Kinds"
+          }
+        },
+        "title": "DetectPiiParams",
+        "type": "object"
+      },
+      "summary": "Count sensitive-information candidates"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "redact_pii",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Columns"
+          },
+          "key_env": {
+            "default": "ATALLA_REDACTION_KEY",
+            "title": "Key Env",
+            "type": "string"
+          },
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Kinds"
+          },
+          "mode": {
+            "default": "mask",
+            "enum": [
+              "mask",
+              "hash",
+              "pseudonymize"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "vault_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vault Path"
+          }
+        },
+        "title": "RedactParams",
+        "type": "object"
+      },
+      "summary": "Redact sensitive-information candidates"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "validate",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "$defs": {
+          "ValidationRule": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "title": "Column",
+                "type": "string"
+              },
+              "rule": {
+                "title": "Rule",
+                "type": "string"
+              },
+              "value": {
+                "default": null,
+                "title": "Value"
+              }
+            },
+            "required": [
+              "column",
+              "rule"
+            ],
+            "title": "ValidationRule",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "on_fail": {
+            "default": "reject",
+            "enum": [
+              "reject",
+              "fail",
+              "warn"
+            ],
+            "title": "On Fail",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/$defs/ValidationRule"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "title": "ValidateParams",
+        "type": "object"
+      },
+      "summary": "Apply acceptance rules (no rules: drop empty records)"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "route_review",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "$defs": {
+          "ValidationRule": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "title": "Column",
+                "type": "string"
+              },
+              "rule": {
+                "title": "Rule",
+                "type": "string"
+              },
+              "value": {
+                "default": null,
+                "title": "Value"
+              }
+            },
+            "required": [
+              "column",
+              "rule"
+            ],
+            "title": "ValidationRule",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Columns"
+          },
+          "mask_content": {
+            "default": true,
+            "title": "Mask Content",
+            "type": "boolean"
+          },
+          "pii": {
+            "default": true,
+            "title": "Pii",
+            "type": "boolean"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/$defs/ValidationRule"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "title": "ReviewParams",
+        "type": "object"
+      },
+      "summary": "Hold rows for human review"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "sample",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "fraction": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fraction"
+          },
+          "n": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "N"
+          },
+          "seed": {
+            "default": 0,
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "title": "SampleParams",
+        "type": "object"
+      },
+      "summary": "Deterministic random sample"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "split",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "group_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Columns",
+            "type": "array"
+          },
+          "near_threshold": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.5,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Near Threshold"
+          },
+          "seed": {
+            "default": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "test": {
+            "default": 0.1,
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Test",
+            "type": "number"
+          },
+          "text_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text Column"
+          },
+          "train": {
+            "default": 0.8,
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Train",
+            "type": "number"
+          },
+          "validation": {
+            "default": 0.1,
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Validation",
+            "type": "number"
+          }
+        },
+        "title": "SplitParams",
+        "type": "object"
+      },
+      "summary": "Leakage-aware train/validation/test split"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "count_tokens",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "output_column": {
+            "default": "token_count",
+            "title": "Output Column",
+            "type": "string"
+          },
+          "tokenizer": {
+            "default": "regex",
+            "title": "Tokenizer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "TokenParams",
+        "type": "object"
+      },
+      "summary": "Token counts with a named tokenizer"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "rag_chunk",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "id_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id Column"
+          },
+          "max_words": {
+            "default": 200,
+            "exclusiveMinimum": 0,
+            "maximum": 4000,
+            "title": "Max Words",
+            "type": "integer"
+          },
+          "metadata": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Metadata",
+            "type": "array"
+          },
+          "overlap": {
+            "default": 40,
+            "minimum": 0,
+            "title": "Overlap",
+            "type": "integer"
+          },
+          "text_column": {
+            "title": "Text Column",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text_column"
+        ],
+        "title": "RagParams",
+        "type": "object"
+      },
+      "summary": "Split documents into retrieval chunks"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "format_sft",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction_column": {
+            "title": "Instruction Column",
+            "type": "string"
+          },
+          "keep": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keep",
+            "type": "array"
+          },
+          "response_column": {
+            "title": "Response Column",
+            "type": "string"
+          },
+          "style": {
+            "default": "chat",
+            "enum": [
+              "chat",
+              "instruction"
+            ],
+            "title": "Style",
+            "type": "string"
+          },
+          "system_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "System Prompt"
+          }
+        },
+        "required": [
+          "instruction_column",
+          "response_column"
+        ],
+        "title": "SftParams",
+        "type": "object"
+      },
+      "summary": "Build instruction or chat records"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
+          "name": "in",
+          "type": "table"
+        }
+      ],
+      "name": "export",
+      "outputs": [],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "parquet",
+                  "jsonl",
+                  "csv"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Format"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ExportParams",
+        "type": "object"
+      },
+      "summary": "Write Parquet, JSONL or CSV"
+    }
+  ],
+  "schema_version": "1.0"
+}

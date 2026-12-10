@@ -1,0 +1,304 @@
+"""Command line interface. Exit codes: 0 ok, 1 failure, 2 invalid input, 3 refused."""
+
+import functools
+import json
+import sys
+from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
+import yaml
+
+from . import __version__
+from .builder import Pipeline
+from .capabilities import registry
+from .config import cpu_only
+from .core import executor, graph, planner
+from .datasets import ingestion, profiling
+from .datasets.ingestion import Dataset
+from .engines import duckdb_sql
+from .exceptions import AtallaError, PipelineValidationError, SecurityError
+from .integrations import marimo as marimo_export
+from .quality.assess import assess
+
+app = typer.Typer(no_args_is_help=True, add_completion=False,
+                  help="Atalla: from raw data to AI-ready datasets.")
+dataset_app = typer.Typer(no_args_is_help=True, help="Inspect and transform one dataset.")
+sql_app = typer.Typer(no_args_is_help=True, help="Restricted read-only SQL.")
+pipeline_app = typer.Typer(no_args_is_help=True, help="Validate, plan, run and export pipelines.")
+report_app = typer.Typer(no_args_is_help=True, help="Quality reports.")
+runtime_app = typer.Typer(no_args_is_help=True, help="Local runtime for Atalla Studio.")
+mcp_app = typer.Typer(no_args_is_help=True, help="Local MCP server for AI agents.")
+schema_app = typer.Typer(no_args_is_help=True, help="Shared JSON Schemas.")
+for name, group in (("dataset", dataset_app), ("sql", sql_app), ("pipeline", pipeline_app),
+                    ("report", report_app), ("runtime", runtime_app), ("mcp", mcp_app),
+                    ("schema", schema_app)):
+    app.add_typer(group, name=name)
+
+Json = Annotated[bool, typer.Option("--json", help="Machine-readable JSON output.")]
+File = Annotated[Path, typer.Argument(help="CSV, JSONL, Parquet or Arrow file.")]
+Out = Annotated[Path, typer.Option("--output", "-o", help="New output file.")]
+Spec = Annotated[Path, typer.Argument(help="Pipeline specification (.json or .yaml).")]
+Work = Annotated[Optional[Path], typer.Option(
+    "--workspace", "-w", help="Folder that bounds all file access (default: the spec's folder).")]
+
+
+def command(group, name):
+    """Register a command and turn Atalla errors into messages and exit codes."""
+    def decorate(function):
+        @functools.wraps(function)
+        def wrapper(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            except PipelineValidationError as error:
+                for problem in error.problems:
+                    typer.echo(f"error: {problem}", err=True)
+                raise typer.Exit(2)
+            except SecurityError as error:
+                typer.echo(f"refused: {error}", err=True)
+                raise typer.Exit(3)
+            except (AtallaError, OSError, yaml.YAMLError, json.JSONDecodeError) as error:
+                typer.echo(f"error: {error}", err=True)
+                raise typer.Exit(1)
+        return group.command(name)(wrapper)
+    return decorate
+
+
+def emit(value, as_json: bool, text: str | None = None):
+    if as_json or text is None:
+        typer.echo(json.dumps(value, indent=2, default=str))
+    else:
+        typer.echo(text)
+
+
+def load_spec(path: Path) -> dict:
+    data = yaml.safe_load(path.read_text())
+    if not isinstance(data, dict):
+        raise PipelineValidationError(["the specification must be a mapping"])
+    return data
+
+
+@app.callback(invoke_without_command=True)
+def root(version: Annotated[bool, typer.Option("--version", help="Show the version.")] = False):
+    if version:
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
+@command(app, "doctor")
+def doctor(as_json: Json = False):
+    """Check that the CPU engines work on this machine."""
+    checks = {"python": sys.version.split()[0], "cpu_only": cpu_only()}
+    ok = sys.version_info >= (3, 13)
+    for name in ("duckdb", "polars", "pyarrow", "pydantic", "sqlglot"):
+        try:
+            checks[name] = __import__(name).__version__
+        except ImportError:
+            checks[name], ok = "MISSING", False
+    checks["ok"] = ok
+    emit(checks, as_json, "\n".join(f"{k:10} {v}" for k, v in checks.items()))
+    if not ok:
+        raise typer.Exit(1)
+
+
+@command(app, "capabilities")
+def capabilities_command(
+    smoke_test: Annotated[bool, typer.Option(help="Run GPU smoke tests (GPU machines only).")] = False,
+    as_json: Json = False,
+):
+    """Report which engines are usable and why the others are not."""
+    result = registry(smoke_test)
+    emit(result, as_json, "\n".join(
+        f"{n:12} {c['status']:14} {c['version'] or '-':10} {c['reason'] or ''}" for n, c in result.items()))
+
+
+@command(dataset_app, "inspect")
+def inspect_command(path: File, rows: Annotated[int, typer.Option(help="Preview rows.")] = 5,
+                    as_json: Json = False):
+    """Show schema and the first rows."""
+    frame = ingestion.read(path, limit=rows)
+    value = {"schema": profiling.schema(frame), "rows": json.loads(frame.write_json())}
+    emit(value, as_json, str(frame))
+
+
+@command(dataset_app, "profile")
+def profile_command(path: File, as_json: Json = False):
+    """Column statistics, missing values and duplicates."""
+    result = profiling.profile(ingestion.read(path))
+    emit(result, as_json, "\n".join(
+        [f"rows {result['rows']}, duplicate rows {result['duplicate_rows']}"]
+        + [f"{c['name']:24} {c['dtype']:12} nulls={c['nulls']}" for c in result["column_stats"]]))
+
+
+@command(dataset_app, "validate")
+def validate_command(
+    path: File,
+    not_null: Annotated[Optional[list[str]], typer.Option(help="Column that must not be null.")] = None,
+    unique: Annotated[Optional[list[str]], typer.Option(help="Column that must be unique.")] = None,
+    as_json: Json = False,
+):
+    """Check rules without modifying anything. Exit 1 if a rule fails."""
+    from .quality.checks import rule_mask
+
+    frame = ingestion.read(path)
+    results = [
+        {"column": c, "rule": rule, "failed": int((~rule_mask(frame, c, rule)).sum())}
+        for rule, columns in (("not_null", not_null), ("unique", unique)) for c in columns or []
+    ]
+    emit({"rows": frame.height, "rules": results}, as_json,
+         "\n".join(f"{r['column']} {r['rule']}: {r['failed']} failed" for r in results) or "no rules given")
+    if any(r["failed"] for r in results):
+        raise typer.Exit(1)
+
+
+def _transform(path: Path, output: Path, as_json: bool, build):
+    output = output.resolve()
+    workspace = Path(
+        __import__("os").path.commonpath([path.resolve().parent, output.parent]))
+    pipeline = build(Pipeline().load(Dataset.from_file(path))).export(
+        output.relative_to(workspace).as_posix())
+    result = pipeline.execute(workspace)
+    emit(result, as_json,
+         f"{result['original_rows']} rows in, {result['final_rows']} out -> {output}\n"
+         f"manifest: {workspace / result['manifest']}")
+
+
+@command(dataset_app, "deduplicate")
+def deduplicate_command(path: File, output: Out,
+                        column: Annotated[Optional[list[str]], typer.Option(help="Key column.")] = None,
+                        as_json: Json = False):
+    """Remove exact duplicates; removed rows are listed in a rejection manifest."""
+    _transform(path, output, as_json, lambda p: p.remove_duplicates(column))
+
+
+@command(dataset_app, "redact")
+def redact_command(path: File, output: Out,
+                   column: Annotated[Optional[list[str]], typer.Option(help="Text column.")] = None,
+                   as_json: Json = False):
+    """Mask pattern-matched sensitive information (not full anonymization)."""
+    _transform(path, output, as_json, lambda p: p.redact_pii(column))
+
+
+@command(dataset_app, "export")
+def export_command(path: File, output: Out, as_json: Json = False):
+    """Convert to Parquet, JSONL or CSV with a manifest."""
+    _transform(path, output, as_json, lambda p: p)
+
+
+@command(sql_app, "query")
+def query_command(
+    sql: Annotated[str, typer.Argument(help="One SELECT statement.")],
+    table: Annotated[list[str], typer.Option("--table", "-t", help="name=path, repeatable.")],
+    max_rows: Annotated[int, typer.Option(help="Row limit.")] = 100,
+    timeout: Annotated[int, typer.Option(help="Seconds.")] = 60,
+    as_json: Json = False,
+):
+    """Run a restricted query over the named files."""
+    tables = {}
+    for item in table:
+        name, separator, raw = item.partition("=")
+        if not separator:
+            raise PipelineValidationError([f"--table needs name=path, got {item!r}"])
+        path = Path(raw).resolve()
+        tables[name] = (str(path), ingestion.detect_format(path))
+    result = duckdb_sql.query(sql, tables, max_rows=max_rows, timeout=timeout)
+    lines = ["\t".join(c["name"] for c in result["columns"])]
+    lines += ["\t".join(map(str, r)) for r in result["rows"]]
+    if result["truncated"]:
+        lines.append(f"... truncated at {max_rows} rows")
+    emit(result, as_json, "\n".join(lines))
+
+
+@command(pipeline_app, "validate")
+def pipeline_validate(spec: Spec, as_json: Json = False):
+    """Check the specification and print the execution order."""
+    order = graph.validate(graph.parse(load_spec(spec)))
+    emit({"valid": True, "order": order}, as_json, "valid: " + " -> ".join(order))
+
+
+@command(pipeline_app, "plan")
+def pipeline_plan(spec: Spec, workspace: Work = None, as_json: Json = False):
+    """Show steps and backends without running."""
+    result = planner.plan(load_spec(spec), workspace or spec.resolve().parent)
+    emit(result, as_json, "\n".join(
+        [f"{s['step']}. {s['node_id']} ({s['op']}) on {s['backend']}" for s in result["steps"]]
+        + result["problems"]))
+    if not result["runnable"]:
+        raise typer.Exit(1)
+
+
+@command(pipeline_app, "run")
+def pipeline_run(spec: Spec, workspace: Work = None, as_json: Json = False):
+    """Execute the pipeline."""
+    result = executor.execute(load_spec(spec), workspace or spec.resolve().parent)
+    emit(result, as_json, f"{result['original_rows']} rows in, {result['final_rows']} exported, "
+         f"{result['rejected_total']} rejected\nmanifest: {result['manifest']}")
+
+
+@command(pipeline_app, "export-marimo")
+def pipeline_export(spec: Spec, output: Out, as_json: Json = False):
+    """Write a marimo notebook that runs this pipeline when asked."""
+    with open(output, "x") as handle:
+        handle.write(marimo_export.export(load_spec(spec)))
+    emit({"notebook": str(output)}, as_json, f"wrote {output}")
+
+
+@command(report_app, "generate")
+def report_generate(path: File,
+                    text_column: Annotated[Optional[str], typer.Option(help="For near-duplicates.")] = None,
+                    label_column: Annotated[Optional[str], typer.Option(help="For class balance.")] = None,
+                    as_json: Json = False):
+    """Assess a dataset without changing it."""
+    result = assess(path, label_column, text_column)
+    profile = result["profile"]
+    emit(result, as_json, "\n".join([
+        f"rows: {profile['rows']}", f"duplicate rows: {profile['duplicate_rows']}",
+        f"sensitive-information candidates: {result['pii_candidates'] or 'none matched'}",
+        f"near-duplicate pairs: {len(result['near_duplicates'] or [])}",
+    ]))
+
+
+@command(runtime_app, "serve")
+def serve_command(
+    workspace: Annotated[Path, typer.Option("--workspace", "-w", help="Data folder.")],
+    port: Annotated[int, typer.Option(help="Loopback port.")] = 8765,
+    frontend: Annotated[Optional[Path], typer.Option(help="Static Studio build (out/).")] = None,
+    allow_origin: Annotated[Optional[list[str]], typer.Option(
+        help="Extra browser origin, e.g. a dev server.")] = None,
+):
+    """Start the local API on 127.0.0.1 and print a one-time session link."""
+    from .runtime.local_api import create_server
+
+    server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()))
+    typer.echo(f"Atalla runtime on http://127.0.0.1:{port} (workspace {workspace})")
+    if frontend:
+        typer.echo(f"Open: http://127.0.0.1:{port}/app#token={guard.token}")
+    else:
+        typer.echo(f"Session token: {guard.token}")
+    typer.echo("The token grants access to this workspace. Press Ctrl+C to stop.")
+    sys.stdout.flush()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.shutdown()
+
+
+@command(mcp_app, "serve")
+def mcp_serve(workspace: Annotated[Path, typer.Option("--workspace", "-w", help="Data folder.")]):
+    """Serve the fixed Atalla tool set over stdio."""
+    from .integrations.mcp import serve
+
+    serve(workspace)
+
+
+@command(schema_app, "export")
+def schema_export(directory: Annotated[Path, typer.Argument(help="Target folder.")]):
+    """Write pipeline.schema.json and operations.json."""
+    from .core.contracts import write_schemas
+
+    write_schemas(directory)
+    typer.echo(f"wrote schemas to {directory}")
+
+
+def main():
+    app()
