@@ -1,0 +1,6 @@
+Atalla
+Copyright 2026 The Atalla authors
+
+This product depends on third-party packages that carry their own licences,
+including DuckDB (MIT), Polars (MIT), Apache Arrow (Apache-2.0), Pydantic (MIT),
+SQLGlot (MIT), Typer (MIT) and PyYAML (MIT). None of their source is vendored.
