@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.deps/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+runs/
+exports/
+.atalla/
+*.parquet
+*.jsonl
+*.csv
