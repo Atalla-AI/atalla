@@ -155,6 +155,7 @@ OPERATIONS: dict[str, Operation] = {
         Operation("profile", NoParams, "Column statistics and missing values"),
         Operation("filter", FilterParams, "Keep rows matching a condition"),
         Operation("join", JoinParams, "Join two tables on key columns", inputs=("left", "right")),
+        Operation("union", NoParams, "Stack two tables with the same columns", inputs=("left", "right")),
         Operation("aggregate", AggregateParams, "Group and summarize"),
         Operation("sql", SqlParams, "Run one restricted DuckDB SELECT"),
         Operation("normalize_text", NormalizeParams, "Unicode and whitespace normalization"),

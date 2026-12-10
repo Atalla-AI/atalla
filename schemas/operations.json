@@ -156,6 +156,33 @@
       "experimental": false,
       "inputs": [
         {
+          "name": "left",
+          "type": "table"
+        },
+        {
+          "name": "right",
+          "type": "table"
+        }
+      ],
+      "name": "union",
+      "outputs": [
+        {
+          "name": "out",
+          "type": "table"
+        }
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "NoParams",
+        "type": "object"
+      },
+      "summary": "Stack two tables with the same columns"
+    },
+    {
+      "experimental": false,
+      "inputs": [
+        {
           "name": "in",
           "type": "table"
         }

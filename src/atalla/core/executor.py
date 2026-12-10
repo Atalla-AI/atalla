@@ -49,6 +49,7 @@ class _Run:
         self.profiles: dict[str, dict] = {}
         self.pii: dict[str, int] = {}
         self.split_policy: dict | None = None
+        self.token_column: str | None = None
 
     def reject(self, node, rows: pl.DataFrame, reason: str):
         ids = rows[ROW_ID].to_list() if ROW_ID in rows.columns else [None] * rows.height
@@ -99,6 +100,17 @@ class _Run:
         joined = tabular.join(inputs["left"], inputs["right"], params.on, params.how,
                               self.spec.resources.max_rows)
         return _number(joined), {}
+
+    def op_union(self, node, params, inputs, backend):
+        left, right = _public(inputs["left"]), _public(inputs["right"])
+        if sorted(left.columns) != sorted(right.columns):
+            raise ExecutionError(f"union needs the same columns: {left.columns} and {right.columns}")
+        if left.height + right.height > self.spec.resources.max_rows:
+            raise ExecutionError("union exceeds resources.max_rows")
+        try:
+            return _number(pl.concat([left, right.select(left.columns)], how="vertical_relaxed")), {}
+        except pl.exceptions.PolarsError as error:
+            raise ExecutionError(f"union failed: {error}") from error
 
     def op_aggregate(self, node, params, inputs, backend):
         result = tabular.aggregate(
@@ -252,6 +264,7 @@ class _Run:
         tabular.text_columns(frame, [params.column])
         counter, description = tokenization.get_counter(params.tokenizer)
         counts = [counter(v) if v is not None else 0 for v in frame[params.column].to_list()]
+        self.token_column = params.output_column
         return frame.with_columns(pl.Series(params.output_column, counts, dtype=pl.Int64)), {
             "tokens": sum(counts), "tokenizer": description}
 
@@ -309,10 +322,14 @@ def _flow(run: _Run, order: list[str]) -> dict:
     by_id = {n.id: n for n in run.spec.nodes}
     measured = {m["node_id"]: m for m in run.metrics}
     nodes = [{"id": i, "label": f"{by_id[i].op} ({i})"} for i in order]
-    links = [
-        {"source": e.source, "target": e.target, "value": measured[e.source]["rows_out"], "kind": "accepted"}
-        for e in run.spec.edges
-    ]
+    links = []
+    for e in run.spec.edges:
+        source = measured[e.source]
+        link = {"source": e.source, "target": e.target, "value": source["rows_out"], "kind": "accepted",
+                "bytes": source["bytes_out"]}
+        if "tokens_out" in source:
+            link["tokens"] = source["tokens_out"]
+        links.append(link)
     for node_id in order:
         for kind, key in (("rejected", "rejected"), ("review", "review_required")):
             value = measured[node_id].get(key, 0)
@@ -324,7 +341,11 @@ def _flow(run: _Run, order: list[str]) -> dict:
                               "kind": "duplicate" if reason == "duplicates" else kind})
         for split, value in measured[node_id].get("splits", {}).items():
             nodes.append({"id": f"split:{split}", "label": split})
-            links.append({"source": node_id, "target": f"split:{split}", "value": value, "kind": split})
+            link = {"source": node_id, "target": f"split:{split}", "value": value, "kind": split}
+            tokens = measured[node_id].get("split_tokens", {}).get(split)
+            if tokens is not None:
+                link["tokens"] = tokens
+            links.append(link)
     return {"unit": "records", "measured": True, "nodes": nodes, "links": links}
 
 
@@ -355,6 +376,12 @@ def execute(spec: PipelineSpec | dict, workspace: str | Path) -> dict:
             if fallback:
                 run.warnings.append(f"{node_id}: ran on CPU ({fallback})")
             rows_out = output.height if output is not None else extra.get("exported", 0)
+            column = run.token_column
+            if column and output is not None and column in output.columns:
+                extra["tokens_out"] = int(output[column].sum())
+                if node.op == "split":
+                    extra["split_tokens"] = {
+                        k: int(v) for k, v in output.group_by("split").agg(pl.col(column).sum()).rows()}
             run.metrics.append({
                 "node_id": node_id, "op": node.op, "backend": backend,
                 "fallback_reason": fallback, "rows_in": rows_in or rows_out, "rows_out": rows_out,

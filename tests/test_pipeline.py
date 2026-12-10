@@ -70,6 +70,23 @@ def test_filter_join_aggregate_sql(tickets):
     assert result["rejected_by_reason"] == {"filter:score lt": 2}
 
 
+def test_union_and_measured_volumes(tickets):
+    spec = spec_for(("t", "count_tokens", {"column": "message"}), ("s", "split", {"seed": 1}),
+                    ("e", "export", {"path": "u.parquet"}))
+    spec["datasets"].append({"id": "more", "path": "t.csv"})
+    spec["nodes"] += [{"id": "m", "op": "load", "params": {"dataset": "more"}}, {"id": "u", "op": "union"}]
+    spec["edges"] = [{"source": "load", "target": "u", "target_port": "left"},
+                     {"source": "m", "target": "u", "target_port": "right"},
+                     {"source": "u", "target": "t"}, {"source": "t", "target": "s"},
+                     {"source": "s", "target": "e"}]
+    result = executor.execute(spec, tickets)
+    assert result["final_rows"] == 10
+    links = result["flow"]["links"]
+    tokens = next(x for x in links if x["source"] == "t")["tokens"]
+    assert tokens == sum(x["tokens"] for x in links if x["target"].startswith("split:"))
+    assert all(x["bytes"] > 0 for x in links if not x["target"].startswith("split:"))
+
+
 @pytest.mark.parametrize("change, message", [
     (lambda s: s["edges"].append({"source": "b", "target": "a"}), "needs exactly one connection"),
     (lambda s: s["nodes"].append({"id": "a", "op": "profile"}), "duplicate node id"),
