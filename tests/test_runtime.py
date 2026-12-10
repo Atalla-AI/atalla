@@ -14,6 +14,9 @@ from conftest import spec_for
 def api(tmp_path):
     (tmp_path / "web").mkdir()
     (tmp_path / "web/index.html").write_text("<h1>studio</h1>")
+    (tmp_path / "web/app").mkdir()
+    (tmp_path / "web/app/sql.html").write_text("sql")
+    (tmp_path / "web/app.html").write_text("app")
     server, guard = create_server(tmp_path / "ws", 0, str(tmp_path / "web"))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -52,6 +55,8 @@ def test_authentication_host_and_origin(api):
     status, _ = api("/api/projects", {"name": "x"}, headers={"Content-Type": "text/plain"})
     assert status == 415
     assert api("/", token=None) == (200, b"<h1>studio</h1>")
+    assert api("/app", token=None) == (200, b"app")
+    assert api("/app/sql", token=None) == (200, b"sql")
     assert api("/..%2f..%2fetc/passwd", token=None)[0] == 404
     assert api("/api/__class__")[0] == 404
 
