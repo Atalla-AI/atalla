@@ -7,6 +7,7 @@ is off. An installed package is never reported as working GPU computation.
 import importlib
 import importlib.metadata
 import importlib.util
+import subprocess
 from dataclasses import asdict, dataclass
 
 from .config import cpu_only
@@ -26,6 +27,9 @@ class Capability:
     smoke_test_ok: bool | None = None
     reason: str | None = None
     operations: tuple[str, ...] = ()
+    gpu_available: bool | None = None  # None means not probed
+    driver_version: str | None = None
+    compute_capability: str | None = None
 
     def as_dict(self) -> dict:
         return {**asdict(self), "operations": list(self.operations)}
@@ -58,10 +62,26 @@ def _smoke(name: str) -> None:
         raise NotImplementedError(f"no smoke test for {name}")
 
 
+def _device() -> dict:
+    """Describe the first GPU through nvidia-smi. Does not initialize CUDA."""
+    try:
+        output = subprocess.run(
+            ["nvidia-smi", "--query-gpu=driver_version,compute_cap", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+        driver, compute = (part.strip() for part in output.splitlines()[0].split(","))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return {"gpu_available": False}
+    return {"gpu_available": True, "driver_version": driver, "compute_capability": compute}
+
+
 def probe_gpu(name: str, smoke_test: bool = False) -> Capability:
     capability = Capability(name, NOT_TESTED, "gpu", operations=GPU_ENGINES[name])
     capability.package_installed = importlib.util.find_spec(name) is not None
     capability.version = _version(name) if capability.package_installed else None
+    if smoke_test and not cpu_only():
+        for field, value in _device().items():
+            setattr(capability, field, value)
     if cpu_only():
         capability.status, capability.reason = DISABLED, "CPU-only mode is set"
     elif not capability.package_installed:
