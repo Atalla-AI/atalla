@@ -324,10 +324,12 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
                 file = resolve_within(static, relative)
             except SecurityError:
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
-            if file.is_dir():
+            # Static exports hold both "app.html" and an "app/" folder.
+            sibling = file.with_name(file.name + ".html")
+            if file.is_dir() and (file / "index.html").is_file():
                 file = file / "index.html"
-            if not file.is_file() and file.with_name(file.name + ".html").is_file():
-                file = file.with_name(file.name + ".html")
+            elif not file.is_file() and file != static and sibling.is_file() and not sibling.is_symlink():
+                file = sibling
             if not file.is_file():
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
