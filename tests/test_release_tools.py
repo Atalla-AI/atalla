@@ -51,3 +51,33 @@ def test_workflow_guard_detects_a_dangerous_workflow(tmp_path, monkeypatch):
     check_release.check_workflows(problems)
     joined = " ".join(problems)
     assert "pypa/gh-action-pypi-publish" in joined and "workflow_dispatch" in joined and "permissions" in joined
+
+
+# --- release-tag safeguard ----------------------------------------------------------------------------------
+def _git(cwd, *args):
+    import subprocess as sp
+
+    return sp.run(["git", "-c", "user.email=t@example.org", "-c", "user.name=t", *args], cwd=cwd, capture_output=True, text=True, check=True)
+
+
+def test_release_tag_must_be_on_the_default_branch(tmp_path):
+    import subprocess as sp
+
+    verify = tmp_path / "verify.py"
+    verify.write_text((ROOT / "scripts" / "verify_release_tag.py").read_text())
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "f").write_text("1")
+    _git(repo, "add", "f")
+    _git(repo, "commit", "-q", "-m", "one")
+    _git(repo, "tag", "v0.1.0-alpha.1")
+    _git(repo, "switch", "-q", "-c", "side")
+    (repo / "f").write_text("2")
+    _git(repo, "commit", "-q", "-am", "side only")
+    _git(repo, "tag", "v0.1.0-alpha.2")
+    run = lambda tag: sp.run([sys.executable, str(verify), "--tag", tag, "--branch", "main"], cwd=repo, capture_output=True, text=True)
+    assert run("v0.1.0-alpha.1").returncode == 0
+    refused = run("v0.1.0-alpha.2")
+    assert refused.returncode == 1 and "is not on main" in refused.stdout
+    assert run("v9.9.9-alpha.1").returncode != 0  # missing tag

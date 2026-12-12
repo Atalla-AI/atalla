@@ -36,11 +36,16 @@ def write_manifest(path: Path, body: dict) -> dict:
     return manifest
 
 
-def verify_manifest(manifest_path: str | Path, root: str | Path) -> list[str]:
+def verify_manifest(manifest_path: str | Path, root: str | Path, strict: bool = False) -> list[str]:
     """Return a list of problems; empty means every artifact matches.
 
     Artifact paths come from the manifest, which may have been tampered with, so each one must be a
     relative path that stays inside ``root`` (symlinks are followed before the check).
+
+    ``strict=True`` is the release gate: it additionally requires the known manifest version, a non-empty
+    artifact list, a well-formed SHA-256 and a non-negative integer ``bytes`` on every entry. The default
+    stays compatible with older manifests (a missing ``bytes`` is tolerated). Duplicate paths are always
+    reported. Hashes detect corruption; they are not signatures.
     """
     try:
         manifest = json.loads(Path(manifest_path).read_text())
@@ -51,7 +56,23 @@ def verify_manifest(manifest_path: str | Path, root: str | Path) -> list[str]:
         return ["manifest has no artifact list"]
     base = Path(root).resolve()
     problems = []
+    if strict:
+        if manifest.get("manifest_version") != MANIFEST_VERSION:
+            problems.append(f"unsupported manifest_version: {manifest.get('manifest_version')!r}")
+        if not items:
+            problems.append("manifest lists no artifacts")
+    seen = set()
     for item in items:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            if item["path"] in seen:
+                problems.append(f"duplicate path: {item['path']}")
+            seen.add(item["path"])
+            if strict:
+                digest, size = item.get("sha256"), item.get("bytes")
+                if not (isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)):
+                    problems.append(f"malformed sha256: {item['path']}")
+                if not (isinstance(size, int) and not isinstance(size, bool) and size >= 0):
+                    problems.append(f"missing or invalid bytes: {item['path']}")
         relative = item.get("path") if isinstance(item, dict) else None
         parts = PurePosixPath(relative).parts if isinstance(relative, str) else ()
         if not parts or relative.startswith("/") or "\\" in relative or ".." in parts:

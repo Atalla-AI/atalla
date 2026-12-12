@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atalla-ai"
-version = "0.1.0a3"
+version = "0.1.0a4"
 description = "Local-first AI data engineering: profile, clean, deduplicate, redact and prepare datasets"
 readme = "README.md"
 license = "Apache-2.0"
@@ -35,7 +35,8 @@ marimo = ["marimo>=0.26,<0.27"]
 # There is deliberately no "gpu" extra. RAPIDS 26.08 installed on molab pulled CUDA 13.5 runtime
 # packages that failed against the exposed 13.2 driver (cudaErrorInsufficientDriver), and no
 # RAPIDS combination has been validated here. See docs: GPU engines are installed by hand.
-dev = ["pytest>=9", "build>=1.2", "jsonschema>=4.23"]
+# numpy is needed only by the cuVS reference checks in the tests; the SDK itself does not import it unless cuvs_search is called.
+dev = ["pytest>=9", "build>=1.2", "jsonschema>=4.23", "numpy>=2.0"]
 
 [project.scripts]
 atalla = "atalla.cli:main"
