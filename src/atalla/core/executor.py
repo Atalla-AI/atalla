@@ -87,8 +87,11 @@ class _Run:
 
     def op_profile(self, node, params, inputs, backend):
         result = profiling.profile(_public(inputs["in"]))
+        extra = {}
+        if backend == "rapids-worker-gpu":  # CPU profile, cross-verified field by field on the GPU
+            extra = rapids.verify_profile(_public(inputs["in"]), result, self.selector.worker)
         self.profiles[node.id] = result
-        return inputs["in"], {"duplicate_rows": result["duplicate_rows"]}
+        return inputs["in"], {"duplicate_rows": result["duplicate_rows"], **extra}
 
     def op_filter(self, node, params, inputs, backend):
         extra = {}
@@ -118,10 +121,13 @@ class _Run:
             raise ExecutionError(f"union failed: {error}") from error
 
     def op_aggregate(self, node, params, inputs, backend):
-        result = tabular.aggregate(
-            inputs["in"], params.group_by, [a.model_dump() for a in params.aggregations]
-        )
-        return _number(result), {}
+        aggregations = [a.model_dump() for a in params.aggregations]
+        extra = {}
+        if backend == "rapids-worker-gpu":
+            result, extra = rapids.aggregate(inputs["in"], params.group_by, aggregations, self.selector.worker)
+        else:
+            result = tabular.aggregate(inputs["in"], params.group_by, aggregations)
+        return _number(result), extra
 
     def op_sql(self, node, params, inputs, backend):
         table = duckdb_sql.run_on_arrow(

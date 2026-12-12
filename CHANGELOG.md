@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.0a4 (unreleased)
+
+Added (RAPIDS worker, still experimental; no real GPU run of any of this exists)
+- Executor steps through the worker: `profile` (the CPU profile cross-verified on the GPU for rows, non-float null counts,
+  string blank counts and, without float columns, duplicate rows; the evidence lists `gpu_verified_fields` and `cpu_only_fields`;
+  a disagreement aborts the run and never falls back) and `aggregate` (count/min/max/n_unique and integer sum, CPU group order and
+  dtypes; float sum/mean/median are refused rather than approximated).
+- Worker API functions (not pipeline steps): `rapids.jaccard_pairs` (exact lexical Jaccard with a CuPy sparse product, integer threshold
+  comparison, bounded to 20,000 rows and 1,000,000 pairs, with `jaccard_pairs_cpu` as the exact reference), `rapids.cuvs_search`
+  (isolated cuVS brute-force top-k checked against a float64 NumPy reference: tie/rounding tolerance, distance error, recall@k) and
+  `rapids.diagnostic` for cuDF-Polars `GPUEngine(raise_on_fail=True)`, Dask-cuDF, RMM, cuML KMeans and cuGraph PageRank.
+- Backend labels name the stack that did the work: `cudf-gpu`, `cupy-gpu`, `cuvs-gpu`, `rapids-diagnostic-gpu`; the client rejects a
+  response whose backend does not match the operation.
+- `verify_manifest(strict=True)` release gate (known version, non-empty list, well-formed SHA-256, integer `bytes`); duplicate paths are
+  always reported. The default mode keeps accepting older manifests.
+- `scripts/verify_release_tag.py` and a release-workflow step: the tag must be on `origin/main` and its commit must have passing check runs.
+
 ## 0.1.0a3 (unreleased)
 
 Added

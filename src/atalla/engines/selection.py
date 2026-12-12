@@ -53,6 +53,8 @@ class Selector:
             reason = f"cuDF {capability.status}: {capability.reason}"
             if rapids.configured_python() is not None:
                 reason += f"; {self._rapids_worker()[1]}"
+        elif op in rapids.SUPPORTED:
+            reason = f"{op}: {self._rapids_worker()[1]}"
         else:
             reason = f"{op} has no GPU implementation"
         if not self.allow_cpu_fallback:
