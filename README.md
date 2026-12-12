@@ -3,8 +3,19 @@
 **From raw data to AI-ready datasets.** A local-first Python SDK that profiles,
 cleans, deduplicates, redacts and prepares datasets, and records what it did.
 
-Status: **alpha** (`0.1.0a1`), CPU engines. Not yet published to PyPI.
+Status: **alpha** (`0.1.0a2`), CPU engines. Distributed through GitHub releases only (never PyPI).
 cuDF and Sirius adapters are experimental and untested on a GPU.
+
+## Install from a GitHub release (no PyPI)
+
+Releases are published only as assets of this repository (`gh release download` or the Releases page):
+
+    sha256sum -c SHA256SUMS                      # verify the download
+    python3.13 -m pip install --target ./deps atalla_ai-*-py3-none-any.whl
+    PYTHONPATH=$PWD/deps python3.13 -m atalla --version
+
+Requires Python 3.13 (`>=3.13,<3.14`). The wheel is pure Python. There is no `gpu` extra: install and
+verify GPU libraries yourself (`atalla capabilities --smoke-test`); none is validated by this project yet.
 
 ## Install (Python 3.13)
 

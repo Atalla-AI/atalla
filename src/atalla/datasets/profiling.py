@@ -2,6 +2,8 @@
 
 import polars as pl
 
+from ..security.redaction import Redactor
+
 
 def schema(frame: pl.DataFrame) -> list[dict]:
     return [{"name": n, "dtype": str(t)} for n, t in frame.schema.items()]
@@ -40,7 +42,9 @@ def profile(frame: pl.DataFrame, top: int = 5) -> dict:
             counts = (
                 series.drop_nulls().value_counts(sort=True).head(top).rows()
             )
-            info["top_values"] = [{"value": v[:80], "count": c} for v, c in counts]
+            # Reports are shared; sensitive-looking candidates are masked (counts stay exact).
+            mask = Redactor("mask").redact
+            info["top_values"] = [{"value": mask(v)[:80], "count": c} for v, c in counts]
         columns.append(info)
     return {
         "rows": frame.height,

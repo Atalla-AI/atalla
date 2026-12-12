@@ -18,7 +18,26 @@ jobs:
         with: {python-version: "3.13"}
       - run: python -m pip install -e ".[dev,mcp,marimo]"
       - run: python -m pytest -q
-      - run: python -m build
+  dist:
+    # Builds the wheel and sdist, then installs each into an isolated --target folder (no virtualenv) and smoke-tests it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env: {CUDA_VISIBLE_DEVICES: "", ATALLA_CPU_ONLY: "1"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - run: python -m pip install build pyyaml
+      - run: python scripts/check_release.py
+      - run: python -m build --outdir dist
+      - run: python scripts/smoke_dist.py dist/*.whl
+      - run: python scripts/smoke_dist.py dist/*.tar.gz
+      - name: Dependency licences (runtime closure)
+        run: |
+          python -m pip install dist/*.whl
+          python scripts/check_release.py --licenses
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: {name: dist, path: dist/, retention-days: 7}
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
