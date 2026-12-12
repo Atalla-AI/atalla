@@ -111,7 +111,7 @@ def test_aggregate_matches_the_cpu_contract_including_order_and_dtypes(gpu_env, 
     cpu = tabular.aggregate(FRAME, ["g"], aggs)
     assert table.columns == cpu.columns and table["g"].to_list() == cpu["g"].to_list() == ["a", "b", "c"]
     assert table["count"].to_list() == cpu["count"].to_list() and table["n_sum"].to_list() == cpu["n_sum"].to_list()
-    assert table.schema["count"] == pl.UInt32 and extra["rapids"]["synchronized"] is True
+    assert table.schema["count"] == pl.UInt32 and extra["rapids"]["synchronized"] is True and extra["rapids"]["backend"] == "cudf-gpu"
 
 
 @pytest.mark.parametrize("aggs,pattern", [

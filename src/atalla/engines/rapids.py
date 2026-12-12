@@ -203,7 +203,7 @@ class RapidsWorker:
 
 def _evidence(worker: RapidsWorker, response: dict) -> dict:
     record = worker.runs[-1]
-    return {"rapids": {key: record.get(key) for key in ("request_id", "worker_sha256", "input_sha256")}
+    return {"rapids": {key: record.get(key) for key in ("request_id", "worker_sha256", "input_sha256")} | {"backend": response.get("backend")}
             | {"device": response["device"], "versions": response["versions"], "seconds": response.get("seconds"),
                "synchronized": True}}
 
