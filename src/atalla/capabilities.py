@@ -103,6 +103,33 @@ def probe_gpu(name: str, smoke_test: bool = False) -> Capability:
     return capability
 
 
+def _worker_capability(smoke_test: bool) -> dict:
+    """Isolated RAPIDS worker: usable only after a real synchronized probe in the configured interpreter."""
+    from .engines import rapids  # local import: keeps this module free of engine imports at load time
+
+    capability = Capability("rapids_worker", NOT_TESTED, "gpu", operations=tuple(sorted(rapids.SUPPORTED)))
+    if cpu_only():
+        capability.status, capability.reason = DISABLED, "CPU-only mode is set; the worker is never started"
+    elif rapids.configured_python() is None:
+        capability.status, capability.reason = NOT_INSTALLED, "ATALLA_RAPIDS_PYTHON is not set"
+    elif smoke_test:
+        worker = rapids.RapidsWorker()
+        try:
+            response = worker.probe()
+            capability.status, capability.import_ok, capability.smoke_test_ok = AVAILABLE, True, True
+            device = response["device"]
+            capability.gpu_available = True
+            capability.compute_capability = device["compute_capability"]
+            capability.driver_version = str(device["driver_version"])
+            capability.version = (response.get("versions") or {}).get("cudf-cu13")
+        except Exception as error:  # report any worker failure as a capability, never raise from doctor
+            capability.status, capability.smoke_test_ok = FAILED, False
+            capability.reason = str(error)[:300]
+    else:
+        capability.reason = "configured; run `atalla doctor --smoke` (or the notebook first cell) to verify"
+    return capability.as_dict()
+
+
 def registry(smoke_test: bool = False) -> dict[str, dict]:
     result = {}
     for name, operations in CPU_ENGINES.items():
@@ -113,6 +140,7 @@ def registry(smoke_test: bool = False) -> dict[str, dict]:
         ).as_dict()
     for name in GPU_ENGINES:
         result[name] = probe_gpu(name, smoke_test).as_dict()
+    result["rapids_worker"] = _worker_capability(smoke_test)
     result["sirius"] = Capability(
         "sirius", DISABLED if cpu_only() else NOT_TESTED, "gpu",
         reason="needs DuckDB >= 2.0.1 and the sirius extension (experimental)",

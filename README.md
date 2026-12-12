@@ -71,6 +71,20 @@ Worked example with synthetic data:
 `runs/<id>/manifest.json` (pipeline, input and output SHA-256), `rejections.jsonl`
 (every removed row and why), `review.jsonl`, `report.json` and `report.md`.
 
+## Optional NVIDIA RAPIDS worker (experimental)
+
+The CPU SDK (Polars, DuckDB, PyArrow) is the supported baseline and never imports RAPIDS. GPU steps run in a
+**separate interpreter**: set `ATALLA_RAPIDS_PYTHON=/absolute/path/to/python` (a Python with RAPIDS 26.08
+installed, for example the venv created by the first cell of the `atalla-notebooks` marimo notebooks) and
+choose `engine.preference: auto|gpu`. The executor then sends typed JSON requests to a stdlib-only worker
+(`atalla.engines.rapids_worker`, run with `python -I`) for `filter` and `dedupe_exact`; other steps stay on the CPU
+and the report names the backend actually used per step (`rapids-worker-gpu` or `polars-cpu`, with the
+fallback reason). Float dedupe keys are refused on the GPU. `atalla doctor --smoke-test` reports `rapids_worker`
+as `AVAILABLE` only after a real synchronized GPU probe. CPU-only mode never starts the worker.
+
+**Status:** protocol and failure handling are tested with a fake worker. No real GPU run of this backend has been
+recorded yet, and nothing here is a performance claim.
+
 ## Limits worth knowing
 
 * PII detection covers e-mail, phone, US SSN, payment card, IPv4 and common API

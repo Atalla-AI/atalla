@@ -11,9 +11,9 @@ import polars as pl
 from ..ai import preparation, similarity, tokenization
 from ..artifacts.manifest import describe, now, sha256_file, write_manifest
 from ..datasets import ingestion, profiling
-from ..engines import cudf, duckdb_sql
+from ..engines import cudf, duckdb_sql, rapids
 from ..engines.selection import Selector
-from ..exceptions import ExecutionError, PipelineValidationError
+from ..exceptions import EngineUnavailableError, ExecutionError, PipelineValidationError
 from ..quality import checks, report as reporting
 from ..security import redaction
 from ..security.paths import resolve_within
@@ -91,10 +91,15 @@ class _Run:
         return inputs["in"], {"duplicate_rows": result["duplicate_rows"]}
 
     def op_filter(self, node, params, inputs, backend):
-        engine = cudf if backend == "cudf-gpu" else tabular
-        kept, dropped = engine.filter_rows(inputs["in"], params.column, params.op, params.value)
+        extra = {}
+        if backend == "rapids-worker-gpu":
+            (kept, dropped), extra = rapids.filter_rows(inputs["in"], params.column, params.op, params.value,
+                                                        self.selector.worker)
+        else:
+            engine = cudf if backend == "cudf-gpu" else tabular
+            kept, dropped = engine.filter_rows(inputs["in"], params.column, params.op, params.value)
         self.reject(node, dropped, f"filter:{params.column} {params.op}")
-        return kept, {}
+        return kept, extra
 
     def op_join(self, node, params, inputs, backend):
         joined = tabular.join(inputs["left"], inputs["right"], params.on, params.how,
@@ -133,10 +138,14 @@ class _Run:
         ), {}
 
     def op_dedupe_exact(self, node, params, inputs, backend):
-        engine = cudf if backend == "cudf-gpu" else tabular
-        kept, dropped = engine.dedupe_exact(inputs["in"], params.columns)
+        extra = {}
+        if backend == "rapids-worker-gpu":
+            (kept, dropped), extra = rapids.dedupe_exact(inputs["in"], params.columns, self.selector.worker)
+        else:
+            engine = cudf if backend == "cudf-gpu" else tabular
+            kept, dropped = engine.dedupe_exact(inputs["in"], params.columns)
         self.reject(node, dropped, "exact_duplicate")
-        return kept, {"duplicates": dropped.height}
+        return kept, {"duplicates": dropped.height, **extra}
 
     def _drop_pairs(self, node, frame, pairs, reason):
         removed, ids = set(), frame[ROW_ID].to_list()
@@ -370,7 +379,15 @@ def execute(spec: PipelineSpec | dict, workspace: str | Path) -> dict:
             rows_in = sum(f.height for f in inputs.values())
             backend, fallback = run.selector.choose(node.op, rows_in)
             before, tick = len(run.rejected), time.perf_counter()
-            output, extra = getattr(run, f"op_{node.op}")(node, params, inputs, backend)
+            try:
+                output, extra = getattr(run, f"op_{node.op}")(node, params, inputs, backend)
+            except EngineUnavailableError as error:
+                if backend != "rapids-worker-gpu" or not spec.engine.allow_cpu_fallback:
+                    raise
+                # honest fallback: say so in the report; a rejected/corrupt worker response (ExecutionError) never falls back
+                backend, fallback = "polars-cpu", f"RAPIDS worker could not run {node.op}: {error}"
+                del run.rejected[before:]
+                output, extra = getattr(run, f"op_{node.op}")(node, params, inputs, backend)
             if output is not None:
                 run.frames[node_id] = output
             if fallback:
