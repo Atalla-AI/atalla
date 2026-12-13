@@ -268,6 +268,14 @@ def test_duplicate_vcs_and_missing_installs_fail_closed(built, tmp_path):
     assert verify_in(empty, d, tmp_path)["problems"] == ["SDK_NOT_INSTALLED"]
 
 
+def test_the_same_installation_listed_twice_on_sys_path_is_not_a_duplicate(built, tmp_path):
+    wheel, info = built
+    d = make_descriptor(info)
+    site = installed_site(wheel, tmp_path)
+    ok = verify_in(site, d, tmp_path, extra_path=str(site))
+    assert ok["problems"] == [] and ok["verified"]
+
+
 def test_cli_entry_refuses_a_malformed_descriptor(tmp_path):
     (tmp_path / "d.json").write_text("{}")
     assert R.main([str(tmp_path / "d.json")]) == 2
