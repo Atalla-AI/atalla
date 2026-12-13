@@ -393,6 +393,39 @@ def env_report(catalog: Annotated[Optional[Path], typer.Option("--catalog")] = N
     _env_done(commands.report(catalog, resolutions, attempts))
 
 
+@command(env_app, "scan")
+def env_scan(snapshot: Path, output: Annotated[Path, typer.Option("--output", "-o")],
+             scope: Annotated[str, typer.Option("--scope", help="critical (daily) or full (weekly).")] = "critical",
+             cache: Annotated[Optional[Path], typer.Option("--cache", help="ETag cache file (read and written).")] = None,
+             max_requests: Annotated[int, typer.Option("--max-requests")] = 1500,
+             no_nvidia: Annotated[bool, typer.Option("--no-nvidia")] = False,
+             no_github: Annotated[bool, typer.Option("--no-github")] = False):
+    """Read upstream package metadata (PyPI, NVIDIA index, GitHub releases). Never installs. Exit 1 if the scan is incomplete."""
+    from .compatibility import commands
+
+    if scope not in ("critical", "full"):
+        raise PipelineValidationError(["scope must be critical or full"])
+    _env_done(commands.scan(snapshot, scope, cache, output, max_requests, not no_nvidia, not no_github))
+
+
+@command(env_app, "drift")
+def env_drift(current: Path, snapshot: Path, output: Annotated[Path, typer.Option("--output", "-o")],
+              previous: Annotated[Optional[Path], typer.Option("--previous")] = None):
+    """Compare a scan with the previous scan and the observed snapshot. Exit 1 when warnings exist."""
+    from .compatibility import commands
+
+    _env_done(commands.drift(previous, current, snapshot, output))
+
+
+@command(env_app, "issues")
+def env_issues(events: Path, existing: Annotated[Optional[Path], typer.Option("--existing", help="JSON list of fingerprints already filed.")] = None,
+               max_new: Annotated[int, typer.Option("--max-new")] = 5):
+    """Plan deduplicated, bounded issue proposals from drift events (does not create anything)."""
+    from .compatibility import commands
+
+    _env_done(commands.issues(events, existing, max_new))
+
+
 @command(env_app, "doctor")
 def env_doctor():
     """Summarise this environment's health from a read-only snapshot."""

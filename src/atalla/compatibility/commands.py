@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import executor, inventory, metrics, policy, profiles, schema, scenarios
+from . import executor, upstream, inventory, metrics, policy, profiles, schema, scenarios
 
 
 def _load(path: Path) -> dict:
@@ -83,3 +83,33 @@ def report(catalog: Path | None, resolutions: Path | None, attempts: Path | None
 
 def profile_manifest():
     return profiles.manifest(), 0
+
+
+def scan(snapshot_path: Path, scope: str, cache_path: Path | None, output: Path, max_requests: int, nvidia: bool, github: bool):
+    import os
+    snap = _load(snapshot_path)
+    bad = schema.validate_snapshot(snap)
+    if bad:
+        return {"problems": bad}, 2
+    cache = _load(cache_path) if cache_path and Path(cache_path).exists() else {}
+    client = upstream.Client(cache=cache, budget=upstream.Budget(max_requests), token=os.environ.get("GITHUB_TOKEN"))
+    result = upstream.scan(snap, scope=scope, client=client, nvidia=nvidia, github=github)
+    Path(output).write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+    if cache_path:
+        Path(cache_path).write_text(json.dumps(client.cache, sort_keys=True))
+    states = {}
+    for p in result["packages"].values():
+        states[p["state"]] = states.get(p["state"], 0) + 1
+    return {"written": str(output), "coverage": result["coverage"], "complete": result["complete"], "package_states": states}, 0 if result["complete"] else 1
+
+
+def drift(previous: Path | None, current: Path, snapshot_path: Path, output: Path):
+    events = upstream.compare(_load(previous) if previous and Path(previous).exists() else None, _load(current), _load(snapshot_path))
+    Path(output).write_text(json.dumps(events, indent=1, sort_keys=True) + "\n")
+    warn = [e for e in events["events"] if e["severity"] == "warn"]
+    return {"events": len(events["events"]), "warnings": len(warn), "kinds": sorted({e["kind"] for e in events["events"]})}, 1 if warn else 0
+
+
+def issues(events_path: Path, existing: Path | None, max_new: int):
+    known = set(_load(existing)) if existing and Path(existing).exists() else set()
+    return upstream.issue_plan(_load(events_path)["events"], known, max_new=max_new), 0
