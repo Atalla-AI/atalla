@@ -1,0 +1,203 @@
+"""Read-only environment inventory: parse pip lists, collect the live environment, fingerprint it.
+
+Nothing here installs anything or imports GPU libraries. Evidence is labelled by `source`:
+`historical-pip-list` (names and versions only, metadata unknown), `live-inventory` (importlib.metadata,
+includes Requires-Dist) or `emulated` (a test fixture, never evidence about a real machine).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from importlib import metadata
+from importlib.util import find_spec
+
+from packaging.version import InvalidVersion, Version
+
+SNAPSHOT_SCHEMA = "atalla.env-snapshot/1"
+SOURCES = ("historical-pip-list", "live-inventory", "emulated")
+_CANON = re.compile(r"[-_.]+")
+_ROW = re.compile(r"^(\S+)\s+(\S+)$")
+
+
+class InventoryError(ValueError):
+    """Malformed or inconsistent inventory input."""
+
+
+def canon(name: str) -> str:
+    """PEP 503 normalisation."""
+    return _CANON.sub("-", name).lower()
+
+
+def parse_pip_list(text: str) -> dict[str, str]:
+    """Strictly parse `pip list` output. Rejects malformed rows, bad versions and duplicate names."""
+    lines = [line.rstrip() for line in text.splitlines() if line.strip() and not line.startswith("WARNING")]
+    if len(lines) < 3 or not lines[0].startswith("Package") or set(lines[1].replace(" ", "")) != {"-"}:
+        raise InventoryError("not pip list output (missing Package/Version header)")
+    found: dict[str, str] = {}
+    for line in lines[2:]:
+        row = _ROW.match(line)
+        if not row:
+            raise InventoryError(f"malformed row: {line!r}")
+        name, version = canon(row[1]), row[2]
+        try:
+            Version(version)
+        except InvalidVersion as error:
+            raise InventoryError(f"invalid version for {name}: {version!r}") from error
+        if name in found:
+            raise InventoryError(f"duplicate distribution after normalisation: {name}")
+        found[name] = version
+    return found
+
+
+def parse_notebook_pip_list(path: str) -> dict[str, str]:
+    """Extract the `pip list` table from an executed notebook (.ipynb) without executing anything."""
+    with open(path, encoding="utf-8") as handle:
+        notebook = json.load(handle)
+    for cell in notebook.get("cells", []):
+        for output in cell.get("outputs", []):
+            text = "".join(output.get("text", []))
+            if "Package" in text and "Version" in text:
+                return parse_pip_list(text)
+    raise InventoryError("no pip list output found in the notebook")
+
+
+def stable_fields(snapshot: dict) -> dict:
+    """The fields that identify an environment: no time, run id or paths."""
+    platform_info = snapshot.get("platform", {})
+    return {
+        "python": platform_info.get("python"),
+        "abi": platform_info.get("abi"),
+        "machine": platform_info.get("machine"),
+        "glibc": platform_info.get("glibc"),
+        "pip": snapshot.get("tools", {}).get("pip"),
+        "distributions": sorted((canon(d["name"]), d["version"]) for d in snapshot["distributions"]),
+    }
+
+
+def fingerprint(snapshot: dict) -> str:
+    blob = json.dumps(stable_fields(snapshot), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def snapshot_from_versions(versions: dict[str, str], *, source: str, python: str | None = None,
+                           abi: str | None = None, machine: str | None = None, glibc: str | None = None,
+                           captured: str | None = None, note: str = "") -> dict:
+    """Build a snapshot from names and versions only; every field that was not observed stays None."""
+    if source not in SOURCES:
+        raise InventoryError(f"unknown source {source!r}")
+    snapshot = {
+        "schema": SNAPSHOT_SCHEMA,
+        "source": source,
+        "captured": captured,
+        "platform": {"python": python, "abi": abi, "machine": machine, "glibc": glibc, "os": None},
+        "tools": {"pip": versions.get("pip"), "marimo": versions.get("marimo")},
+        "distributions": [{"name": n, "version": v, "requires_dist": None, "provides_extra": None}
+                          for n, v in sorted(versions.items())],
+        "duplicates": [],
+        "gpu": None,
+        "runtime": None,
+        "pip_check": None,
+        "unknown": ["requires_dist", "provides_extra", "active_extras", "loaded_native_libraries", "gpu", "runtime"],
+        "note": note,
+    }
+    snapshot["fingerprint"] = fingerprint(snapshot)
+    return snapshot
+
+
+def _glibc() -> str | None:
+    name, version = platform.libc_ver()
+    return version if name == "glibc" and version else None
+
+
+def _run(args: list[str], timeout: int) -> tuple[int, str]:
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - fixed argv, no shell
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 127, type(error).__name__
+    return done.returncode, (done.stdout + done.stderr)[-4000:]
+
+
+def _gpu() -> dict | None:
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return None
+    code, out = _run([exe, "--query-gpu=name,compute_cap,memory.total,driver_version", "--format=csv,noheader,nounits"], 20)
+    if code != 0 or not out.strip():
+        return {"error": "nvidia-smi failed"}
+    first = [part.strip() for part in out.strip().splitlines()[0].split(",")]
+    if len(first) != 4:
+        return {"error": "unexpected nvidia-smi output"}
+    return {"model": first[0], "compute_capability": first[1], "memory_mib": first[2], "driver": first[3]}
+
+
+_RUNTIME_PROBE = ("import json,cupy;print(json.dumps({'driver_api':cupy.cuda.runtime.driverGetVersion(),"
+                  "'runtime_api':cupy.cuda.runtime.runtimeGetVersion(),'cupy':cupy.__version__}))")
+
+
+def _runtime() -> dict | None:
+    """Fresh same-interpreter probe, only when CuPy is installed. Reports loaded API numbers, not wheel names."""
+    if find_spec("cupy") is None:
+        return None
+    code, out = _run([sys.executable, "-c", _RUNTIME_PROBE], 120)
+    if code != 0:
+        return {"error": "cupy import or runtime query failed", "tail": out[-300:]}
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def collect_live(*, with_gpu: bool = True, with_pip_check: bool = False) -> dict:
+    """Inventory the running interpreter's environment. Strictly read-only; no environment dump."""
+    seen: dict[str, dict] = {}
+    duplicates: list[str] = []
+    for dist in metadata.distributions():
+        name = dist.metadata["Name"]
+        if not name:
+            continue
+        key = canon(name)
+        record = {"name": key, "version": dist.version, "requires_dist": sorted(dist.requires or []),
+                  "provides_extra": sorted(dist.metadata.get_all("Provides-Extra") or [])}
+        if key in seen:
+            duplicates.append(key)
+            if seen[key]["version"] != record["version"]:
+                seen[key].setdefault("conflicting_versions", []).append(record["version"])
+            continue
+        seen[key] = record
+    versions = {k: v["version"] for k, v in seen.items()}
+    abi = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    snapshot = snapshot_from_versions(versions, source="live-inventory", python=platform.python_version(), abi=abi,
+                                      machine=platform.machine(), glibc=_glibc(),
+                                      captured=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    snapshot["platform"]["os"] = platform.system()
+    snapshot["distributions"] = [seen[k] for k in sorted(seen)]
+    snapshot["duplicates"] = sorted(set(duplicates))
+    snapshot["unknown"] = ["active_extras", "loaded_native_libraries"]
+    if with_gpu:
+        snapshot["gpu"] = _gpu()
+        snapshot["runtime"] = _runtime()
+    else:
+        snapshot["unknown"] += ["gpu", "runtime"]
+    if with_pip_check:
+        code, out = _run([sys.executable, "-m", "pip", "check"], 300)
+        snapshot["pip_check"] = {"exit": code, "lines": [l for l in out.splitlines() if l][:50]}
+    snapshot["fingerprint"] = fingerprint(snapshot)
+    return snapshot
+
+
+def versions_of(snapshot: dict) -> dict[str, str]:
+    return {canon(d["name"]): d["version"] for d in snapshot["distributions"]}
+
+
+def diff(before: dict, after: dict) -> dict:
+    a, b = versions_of(before), versions_of(after)
+    return {
+        "added": sorted(n for n in b if n not in a),
+        "removed": sorted(n for n in a if n not in b),
+        "changed": sorted((n, a[n], b[n]) for n in a if n in b and a[n] != b[n]),
+        "identical": a == b,
+    }

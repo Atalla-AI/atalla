@@ -25,6 +25,7 @@ dependencies = [
   "sqlglot>=30,<31",
   "typer>=0.24",
   "PyYAML>=6",
+  "packaging>=24",
 ]
 
 [project.optional-dependencies]
