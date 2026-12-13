@@ -27,9 +27,11 @@ MODE = {mode!r}
 request = json.loads(Path(sys.argv[1]).read_text())
 workdir = Path(sys.argv[3])
 response = {{"protocol": "atalla.rapids-worker/1", "worker_version": "fake", "request_id": request["request_id"],
-            "status": "ok", "op": request["op"], "backend": "cudf-gpu", "synchronized": True,
+            "status": "ok", "op": request["op"], "backend": "rapids-diagnostic-gpu" if request["op"] == "probe" else "cudf-gpu", "synchronized": True,
             "device": {{"name": "FAKE GPU (protocol test)", "compute_capability": "120", "driver_version": 13020,
                        "runtime_version": 13020}}, "versions": {{"cudf-cu13": "0.0-fake"}}, "seconds": 0.01}}
+if request["op"] == "probe":
+    response["result"] = {{"available": {{"cupy": True, "cudf": True, "cuvs": False}}}}
 if "input" in request:
     response["input_sha256"] = request["input"]["sha256"]
     frame = pl.read_parquet(workdir / request["input"]["path"])

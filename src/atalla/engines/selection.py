@@ -33,18 +33,25 @@ class Selector:
                     self._worker_state = (False, f"RAPIDS worker unavailable: {error}")
         return self._worker_state
 
+    def _worker_supports(self, op: str) -> tuple[bool, str | None]:
+        """(usable, reason): the worker is up AND has the libraries this step needs."""
+        usable, reason = self._rapids_worker()
+        if not usable:
+            return False, reason
+        return rapids.supports(op, self.worker)
+
     def choose(self, op: str, rows: int) -> tuple[str, str | None]:
         """Return ``(backend, fallback_reason)``."""
         cpu = "duckdb-cpu" if op == "sql" else "polars-cpu"
         if self.preference == "cpu":
             return cpu, None
         if self.preference == "auto":
-            if op in rapids.SUPPORTED and rows >= AUTO_GPU_MIN_ROWS and self._rapids_worker()[0]:
+            if op in rapids.SUPPORTED and rows >= AUTO_GPU_MIN_ROWS and self._worker_supports(op)[0]:
                 return "rapids-worker-gpu", None
             if op in cudf.SUPPORTED and rows >= AUTO_GPU_MIN_ROWS and self._gpu().status == AVAILABLE:
                 return "cudf-gpu", None
             return cpu, None
-        if op in rapids.SUPPORTED and self._rapids_worker()[0]:
+        if op in rapids.SUPPORTED and self._worker_supports(op)[0]:
             return "rapids-worker-gpu", None
         if op in cudf.SUPPORTED:
             capability = self._gpu()
@@ -52,9 +59,9 @@ class Selector:
                 return "cudf-gpu", None
             reason = f"cuDF {capability.status}: {capability.reason}"
             if rapids.configured_python() is not None:
-                reason += f"; {self._rapids_worker()[1]}"
+                reason += f"; {self._worker_supports(op)[1]}"
         elif op in rapids.SUPPORTED:
-            reason = f"{op}: {self._rapids_worker()[1]}"
+            reason = f"{op}: {self._worker_supports(op)[1]}"
         else:
             reason = f"{op} has no GPU implementation"
         if not self.allow_cpu_fallback:

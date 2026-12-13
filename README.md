@@ -74,16 +74,26 @@ Worked example with synthetic data:
 ## Optional NVIDIA RAPIDS worker (experimental)
 
 The CPU SDK (Polars, DuckDB, PyArrow) is the supported baseline and never imports RAPIDS. GPU steps run in a
-**separate interpreter**: set `ATALLA_RAPIDS_PYTHON=/absolute/path/to/python` (a Python with RAPIDS 26.08
-installed, for example the venv created by the first cell of the `atalla-notebooks` marimo notebooks) and
-choose `engine.preference: auto|gpu`. The executor then sends typed JSON requests to a stdlib-only worker
-(`atalla.engines.rapids_worker`, run with `python -I`) for `filter`, `dedupe_exact`, `profile` (CPU profile cross-verified on the GPU) and `aggregate` (exact functions only); other steps stay on the CPU
-and the report names the backend actually used per step (`rapids-worker-gpu` or `polars-cpu`, with the
-fallback reason). Float dedupe keys are refused on the GPU. `atalla doctor --smoke-test` reports `rapids_worker`
-as `AVAILABLE` only after a real synchronized GPU probe. CPU-only mode never starts the worker.
+separate worker **process** (`atalla.engines.rapids_worker`, started with `python -I`, typed JSON plus Parquet with SHA-256 checks in both
+directions), so the process that runs your pipeline never loads a GPU library. Two ways to say which Python the worker uses:
 
-**Status:** protocol and failure handling are tested with a fake worker. No real GPU run of this backend has been
-recorded yet, and nothing here is a performance claim.
+* `ATALLA_RAPIDS_PYTHON=current` (the molab-native design): the interpreter that runs the SDK. GPU wheels are added to that environment
+  with ordinary `pip`, and only packages that leave the preinstalled ones untouched. Extras: `atalla-ai[gpu-cupy]` (CuPy) and
+  `atalla-ai[gpu-cuvs]` (CuPy and cuVS 26.6.*), both checked with pip's resolver in a dry run against molab's preinstalled Python 3.13
+  packages. cuDF, cuDF-Polars, Dask-cuDF, cuML and cuGraph are **not** extras: they cannot be added there without breaking torch's
+  declared `cuda-toolkit==13.0.2` pins.
+* `ATALLA_RAPIDS_PYTHON=/absolute/path/to/python`: a separate environment that has RAPIDS (for example the venv of notebook 09).
+
+Choose `engine.preference: auto|gpu`. The worker imports only what an operation needs: `dedupe_exact` uses cuDF when the probe found it and
+otherwise the CuPy-only `dedupe_exact_cupy` (exact, hash groups verified byte for byte); `jaccard_pairs` and `cuvs_search` need CuPy / cuVS
+but not cuDF; `filter`, `profile` (CPU profile cross-verified on the GPU) and `aggregate` (exact functions only) need cuDF and otherwise stay on
+the CPU with a reason that names cuDF (or refuse, in strict GPU mode). The report names the backend actually used per step
+(`rapids-worker-gpu` or `polars-cpu`; the worker evidence names `cudf-gpu` or `cupy-gpu`). Float dedupe keys are refused on the GPU.
+`atalla doctor --smoke-test` reports `rapids_worker` as `AVAILABLE` only after a real synchronized GPU probe. CPU-only mode never starts the
+worker.
+
+**Status:** protocol, routing and failure handling are tested with a fake worker, and the CuPy dedupe algorithm is tested on the CPU with
+NumPy standing in for CuPy. No real GPU run of this backend has been recorded yet, and nothing here is a performance claim.
 
 ## Limits worth knowing
 

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atalla-ai"
-version = "0.1.0a4"
+version = "0.1.0a5"
 description = "Local-first AI data engineering: profile, clean, deduplicate, redact and prepare datasets"
 readme = "README.md"
 license = "Apache-2.0"
@@ -32,9 +32,14 @@ ai = ["tokenizers>=0.22", "tiktoken>=0.9"]
 cloud = ["huggingface_hub>=2.2,<3"]
 mcp = ["mcp>=2.3,<3"]
 marimo = ["marimo>=0.26,<0.27"]
-# There is deliberately no "gpu" extra. RAPIDS 26.08 installed on molab pulled CUDA 13.5 runtime
-# packages that failed against the exposed 13.2 driver (cudaErrorInsufficientDriver), and no
-# RAPIDS combination has been validated here. See docs: GPU engines are installed by hand.
+# GPU extras name only packages whose installation was checked, with pip's own resolver in a dry run, to leave molab's preinstalled
+# Python 3.13 environment (polars 2.0, pyarrow 26, numba 0.68, torch 2.11 pinning cuda-toolkit 13.0.2) untouched. They are NOT GPU
+# validation: no operation has run on a GPU yet. cuDF, cuDF-Polars, Dask-cuDF, cuML and cuGraph are deliberately not extras: they cannot be
+# added to that environment without breaking torch's declared pins (nvidia-nvjitlink); install them in a separate environment by hand.
+# (An earlier RAPIDS 26.08 install pulled CUDA 13.5 runtime packages that failed against a 13.2 driver; the extras below reuse the CUDA 13.0
+# libraries that are already installed.)
+gpu-cupy = ["cupy-cuda13x>=14.1.1,<15"]
+gpu-cuvs = ["cupy-cuda13x>=14.1.1,<15", "cuvs-cu13==26.6.*"]
 # numpy is needed only by the cuVS reference checks in the tests; the SDK itself does not import it unless cuvs_search is called.
 dev = ["pytest>=9", "build>=1.2", "jsonschema>=4.23", "numpy>=2.0"]
 
