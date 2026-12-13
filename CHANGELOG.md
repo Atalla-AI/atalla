@@ -2,6 +2,13 @@
 
 ## 0.1.0a6 (unreleased)
 
+Added (upstream monitoring; metadata only, never promotes a profile)
+- `atalla env scan|drift|issues`: reads PyPI JSON, the NVIDIA simple index and GitHub releases through one allowlisted, size-capped, budgeted,
+  ETag-conditional fetcher (nothing is installed to learn metadata). Per package it records versions, release dates, yanked state, Requires-Python,
+  Requires-Dist (null = unknown, [] = none), wheel tags and sha256, CUDA suffix. `drift` reports new releases, same-version dependency-edge changes,
+  yanks, removed baseline versions, new transitive packages, stale snapshot/scan and incomplete scans; upstream-unavailable is a distinct state.
+  `issues` plans deduplicated, bounded issue proposals keyed by fingerprint.
+
 Hardened (compatibility engine; CPU-only, no GPU validation)
 - Three fingerprints per snapshot: `versions` (the old `fingerprint`), `metadata` (Requires-Dist digests, extras, wheel tags, RECORD digest: moves
   when dependency edges change even if no version does) and `environment` (Python ABI, platform, GPU model/architecture/driver, observed runtime API).
