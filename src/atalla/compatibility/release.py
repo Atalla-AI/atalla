@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import importlib.metadata as importlib_metadata
+import importlib.metadata
 import importlib.util
 import json
 import re
@@ -320,7 +320,7 @@ def verify_manifest(data: bytes, descriptor: dict) -> dict:
 def installed_versions() -> dict:
     """name -> version of every distribution visible to THIS interpreter; duplicates are reported, never silently merged."""
     seen: dict = {}
-    for dist in importlib_metadata.distributions():
+    for dist in importlib.metadata.distributions():
         name = dist.metadata["Name"]
         if name:
             seen.setdefault(canonicalize_name(name), []).append(dist.version)
@@ -372,7 +372,7 @@ def verify_installed(descriptor: dict, manifest_verified: bool = False, package:
     result = {"mode": "release-wheel", "tag": descriptor.get("tag"), "pinned_commit": descriptor.get("commit"), "version": descriptor.get("version"),
               "verified": False, "artifact_verified": False, "commit_verified": False, "problems": []}
     problems = result["problems"]
-    found = [d for d in importlib_metadata.distributions() if d.metadata["Name"] and canonicalize_name(d.metadata["Name"]) == canonicalize_name(package)]
+    found = [d for d in importlib.metadata.distributions() if d.metadata["Name"] and canonicalize_name(d.metadata["Name"]) == canonicalize_name(package)]
     if not found:
         problems.append("SDK_NOT_INSTALLED")
         return result
