@@ -3,7 +3,8 @@ metadata (labelled `emulated`); they test the planner's decisions, not any real 
 
 from __future__ import annotations
 
-from .inventory import fingerprint, snapshot_from_versions
+from .inventory import snapshot_from_versions
+from .inventory import seal
 from .policy import ACCEPT, BLOCKED, UNVERIFIED, verify_plan
 
 HOST = "https://files.pythonhosted.org/packages/ab/cd/"
@@ -26,8 +27,7 @@ def model_baseline() -> dict:
         d["requires_dist"] = rows[d["name"]][1]
         d["provides_extra"] = ["nvjitlink"] if d["name"] == "cuda-toolkit" else []
     snap["unknown"] = ["active_extras"]
-    snap["fingerprint"] = fingerprint(snap)
-    return snap
+    return seal(snap)
 
 
 def entry(name, version, requires=(), *, file=None, url=None, sha=SHA, extras=(), yanked=False, direct=False):
@@ -80,14 +80,14 @@ def scenarios() -> list[dict]:
     for d in broken["distributions"]:
         if d["name"] == "numba":
             d["requires_dist"] = ["numpy>=99"]
-    broken["fingerprint"] = fingerprint(broken)
+    seal(broken)
     add("preexisting-pip-check-failure-not-blamed", ["x"], [entry("x", "1")], ACCEPT, broken)
 
     unknown = model_baseline()
     for d in unknown["distributions"]:
         if d["name"] == "llvmlite":
             d["requires_dist"] = None
-    unknown["fingerprint"] = fingerprint(unknown)
+    seal(unknown)
     add("unknown-baseline-metadata-never-proof", ["x"], [entry("x", "1")], UNVERIFIED, unknown)
     return S
 
@@ -99,11 +99,11 @@ def outcome(verdict) -> str:
         "BLOCKED:" + "+".join(sorted(verdict.codes()))
 
 
-def run_all() -> list[dict]:
+def run_all(verify=verify_plan, population=None) -> list[dict]:
     results = []
     base = model_baseline()
-    for s in scenarios():
-        verdict = verify_plan(s["baseline"] or base, s["report"], s["requested"])
+    for s in (population or scenarios()):
+        verdict = verify(s["baseline"] or base, s["report"], s["requested"])
         got = outcome(verdict)
         match = got == s["expected"] or (s["expected"].startswith("BLOCKED:") and got.startswith("BLOCKED:")
                                          and s["expected"].split(":")[1] in got.split(":")[1].split("+"))

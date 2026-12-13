@@ -212,7 +212,7 @@ def test_cli_contract(tmp_path, baseline):
     other = tmp_path / "other.json"
     changed = scenarios.model_baseline()
     changed["distributions"][0]["version"] = "9.9"
-    changed["fingerprint"] = inventory.fingerprint(changed)
+    inventory.seal(changed)
     other.write_text(json.dumps(changed))
     assert runner.invoke(app, ["env", "diff", str(snap), str(other)]).exit_code == 1
     junk = tmp_path / "junk.json"

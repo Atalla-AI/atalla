@@ -20,6 +20,8 @@ from importlib.util import find_spec
 
 from packaging.version import InvalidVersion, Version
 
+from .sanitize import sanitize
+
 SNAPSHOT_SCHEMA = "atalla.env-snapshot/1"
 SOURCES = ("historical-pip-list", "live-inventory", "emulated")
 _CANON = re.compile(r"[-_.]+")
@@ -81,9 +83,49 @@ def stable_fields(snapshot: dict) -> dict:
     }
 
 
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def fingerprint(snapshot: dict) -> str:
-    blob = json.dumps(stable_fields(snapshot), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(blob.encode()).hexdigest()
+    """Version-level fingerprint: names, versions, Python/platform and pip. Unchanged since the first release."""
+    return _digest(stable_fields(snapshot))
+
+
+def requires_digest(requires) -> str | None:
+    """None means the metadata is unknown; an empty list is a genuine, digestable 'no requirements'."""
+    return None if requires is None else _digest(sorted(requires))
+
+
+def metadata_fingerprint(snapshot: dict) -> str:
+    """Changes when any dependency edge, extra, wheel tag set or RECORD digest changes, even if no version does."""
+    rows = []
+    for d in sorted(snapshot["distributions"], key=lambda d: canon(d["name"])):
+        rows.append([canon(d["name"]), d["version"],
+                     requires_digest(d.get("requires_dist")),
+                     None if d.get("provides_extra") is None else sorted(d["provides_extra"]),
+                     d.get("wheel_tags"), d.get("record_sha256")])
+    return _digest(rows)
+
+
+def environment_fingerprint(snapshot: dict) -> str:
+    """Hardware and runtime identity: ABI, platform, GPU architecture, driver and the runtime API numbers actually observed."""
+    gpu = snapshot.get("gpu") or {}
+    runtime = snapshot.get("runtime") or {}
+    return _digest({"platform": snapshot.get("platform"), "pip": snapshot.get("tools", {}).get("pip"),
+                    "gpu": {k: gpu.get(k) for k in ("model", "compute_capability", "memory_mib", "driver")},
+                    "runtime": {k: runtime.get(k) for k in ("driver_api", "runtime_api", "cupy")}})
+
+
+def fingerprints(snapshot: dict) -> dict:
+    return {"versions": fingerprint(snapshot), "metadata": metadata_fingerprint(snapshot),
+            "environment": environment_fingerprint(snapshot)}
+
+
+def seal(snapshot: dict) -> dict:
+    snapshot["fingerprint"] = fingerprint(snapshot)
+    snapshot["fingerprints"] = fingerprints(snapshot)
+    return snapshot
 
 
 def snapshot_from_versions(versions: dict[str, str], *, source: str, python: str | None = None,
@@ -98,7 +140,8 @@ def snapshot_from_versions(versions: dict[str, str], *, source: str, python: str
         "captured": captured,
         "platform": {"python": python, "abi": abi, "machine": machine, "glibc": glibc, "os": None},
         "tools": {"pip": versions.get("pip"), "marimo": versions.get("marimo")},
-        "distributions": [{"name": n, "version": v, "requires_dist": None, "provides_extra": None}
+        "distributions": [{"name": n, "version": v, "requires_dist": None, "provides_extra": None,
+                           "metadata_digest": None, "wheel_tags": None, "record_sha256": None}
                           for n, v in sorted(versions.items())],
         "duplicates": [],
         "gpu": None,
@@ -107,8 +150,7 @@ def snapshot_from_versions(versions: dict[str, str], *, source: str, python: str
         "unknown": ["requires_dist", "provides_extra", "active_extras", "loaded_native_libraries", "gpu", "runtime"],
         "note": note,
     }
-    snapshot["fingerprint"] = fingerprint(snapshot)
-    return snapshot
+    return seal(snapshot)
 
 
 def _glibc() -> str | None:
@@ -147,7 +189,7 @@ def _runtime() -> dict | None:
         return None
     code, out = _run([sys.executable, "-c", _RUNTIME_PROBE], 120)
     if code != 0:
-        return {"error": "cupy import or runtime query failed", "tail": out[-300:]}
+        return {"error": "cupy import or runtime query failed", "tail": sanitize(out, 300)}
     return json.loads(out.strip().splitlines()[-1])
 
 
@@ -160,8 +202,14 @@ def collect_live(*, with_gpu: bool = True, with_pip_check: bool = False) -> dict
         if not name:
             continue
         key = canon(name)
-        record = {"name": key, "version": dist.version, "requires_dist": sorted(dist.requires or []),
-                  "provides_extra": sorted(dist.metadata.get_all("Provides-Extra") or [])}
+        requires = sorted(dist.requires or [])
+        wheel = dist.read_text("WHEEL") or ""
+        tags = sorted(line.split(":", 1)[1].strip() for line in wheel.splitlines() if line.startswith("Tag:")) or None
+        raw_record = dist.read_text("RECORD")
+        record = {"name": key, "version": dist.version, "requires_dist": requires,
+                  "provides_extra": sorted(dist.metadata.get_all("Provides-Extra") or []),
+                  "metadata_digest": requires_digest(requires), "wheel_tags": tags,
+                  "record_sha256": hashlib.sha256(raw_record.encode()).hexdigest() if raw_record else None}
         if key in seen:
             duplicates.append(key)
             if seen[key]["version"] != record["version"]:
@@ -184,9 +232,8 @@ def collect_live(*, with_gpu: bool = True, with_pip_check: bool = False) -> dict
         snapshot["unknown"] += ["gpu", "runtime"]
     if with_pip_check:
         code, out = _run([sys.executable, "-m", "pip", "check"], 300)
-        snapshot["pip_check"] = {"exit": code, "lines": [l for l in out.splitlines() if l][:50]}
-    snapshot["fingerprint"] = fingerprint(snapshot)
-    return snapshot
+        snapshot["pip_check"] = {"exit": code, "lines": [sanitize(l, 300) for l in out.splitlines() if l][:50]}
+    return seal(snapshot)
 
 
 def versions_of(snapshot: dict) -> dict[str, str]:
@@ -195,9 +242,13 @@ def versions_of(snapshot: dict) -> dict[str, str]:
 
 def diff(before: dict, after: dict) -> dict:
     a, b = versions_of(before), versions_of(after)
+    ma = {canon(d["name"]): d.get("metadata_digest") or requires_digest(d.get("requires_dist")) for d in before["distributions"]}
+    mb = {canon(d["name"]): d.get("metadata_digest") or requires_digest(d.get("requires_dist")) for d in after["distributions"]}
+    drift = sorted(n for n in a if n in b and a[n] == b[n] and ma.get(n) and mb.get(n) and ma[n] != mb[n])
     return {
+        "metadata_changed_same_version": drift,
         "added": sorted(n for n in b if n not in a),
         "removed": sorted(n for n in a if n not in b),
         "changed": sorted((n, a[n], b[n]) for n in a if n in b and a[n] != b[n]),
-        "identical": a == b,
+        "identical": a == b and not drift,
     }
