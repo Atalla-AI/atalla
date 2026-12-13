@@ -2,6 +2,12 @@
 
 ## 0.1.0a6 (unreleased)
 
+Added (dry-run resolver)
+- `atalla env resolve`: runs `pip install --dry-run --report` with every baseline distribution pinned in a constraints file (so pip cannot propose a
+  baseline change), refuses option-like and direct-URL requirements, classifies resolver failure separately from network/wheel/permission/hardware
+  failures, sanitises diagnostics, and hands the report to the same verifier. A profile plan never changes the profile's channel.
+- Critical-package scan list corrected to the real `-cu13` distribution names.
+
 Added (upstream monitoring; metadata only, never promotes a profile)
 - `atalla env scan|drift|issues`: reads PyPI JSON, the NVIDIA simple index and GitHub releases through one allowlisted, size-capped, budgeted,
   ETag-conditional fetcher (nothing is installed to learn metadata). Per package it records versions, release dates, yanked state, Requires-Python,

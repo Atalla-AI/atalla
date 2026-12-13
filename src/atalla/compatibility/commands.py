@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import executor, upstream, inventory, metrics, policy, profiles, schema, scenarios
+from . import executor, resolver, upstream, inventory, metrics, policy, profiles, schema, scenarios
 
 
 def _load(path: Path) -> dict:
@@ -113,3 +113,18 @@ def drift(previous: Path | None, current: Path, snapshot_path: Path, output: Pat
 def issues(events_path: Path, existing: Path | None, max_new: int):
     known = set(_load(existing)) if existing and Path(existing).exists() else set()
     return upstream.issue_plan(_load(events_path)["events"], known, max_new=max_new), 0
+
+
+def resolve(snapshot_path: Path, requirements: list[str], profile: str | None, nvidia_index: bool, output: Path):
+    snap = _load(snapshot_path)
+    bad = schema.validate_snapshot(snap)
+    if bad:
+        return {"problems": bad}, 2
+    try:
+        result = resolver.plan_profile(snap, profile, nvidia_index=nvidia_index) if profile else resolver.plan(snap, requirements, nvidia_index=nvidia_index)
+    except resolver.RequestError as error:
+        return {"problems": [str(error)]}, 2
+    Path(output).write_text(json.dumps(result, indent=1, sort_keys=True, default=str) + "\n")
+    summary = {k: result.get(k) for k in ("status", "install_allowed", "profile", "explanation")}
+    summary["written"] = str(output)
+    return summary, {"ACCEPT": 0, "RESOLVER_FAILED": 1}.get(result["status"], 3)

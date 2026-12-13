@@ -393,6 +393,17 @@ def env_report(catalog: Annotated[Optional[Path], typer.Option("--catalog")] = N
     _env_done(commands.report(catalog, resolutions, attempts))
 
 
+@command(env_app, "resolve")
+def env_resolve(snapshot: Path, output: Annotated[Path, typer.Option("--output", "-o")],
+                requirement: Annotated[list[str], typer.Option("--require", "-r")] = [],
+                profile: Annotated[Optional[str], typer.Option("--profile", help="A profile from `env profiles`.")] = None,
+                nvidia_index: Annotated[bool, typer.Option("--nvidia-index")] = False):
+    """Dry-run plan with pip's resolver (baseline pinned, nothing installed), then verify it. Exit 0 accept, 1 resolver failed, 3 blocked/unverified."""
+    from .compatibility import commands
+
+    _env_done(commands.resolve(snapshot, requirement, profile, nvidia_index, output))
+
+
 @command(env_app, "scan")
 def env_scan(snapshot: Path, output: Annotated[Path, typer.Option("--output", "-o")],
              scope: Annotated[str, typer.Option("--scope", help="critical (daily) or full (weekly).")] = "critical",

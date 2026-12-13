@@ -34,8 +34,8 @@ TIMEOUT_S = 20
 CRITICAL = ("marimo", "duckdb", "polars", "polars-runtime-32", "pyarrow", "numpy", "pandas", "torch", "jax", "jaxlib", "numba", "llvmlite",
              "cuda-python", "cuda-bindings", "cuda-core", "cuda-pathfinder", "cuda-toolkit", "nvidia-nvjitlink", "nvidia-cuda-runtime",
              "nvidia-cuda-nvrtc", "nvidia-cuda-nvcc", "nvidia-cublas", "nvidia-cudnn-cu13", "nvidia-nccl-cu13", "cupy-cuda13x", "cudf-cu13",
-             "cudf-polars-cu13", "dask-cudf-cu13", "rmm-cu13", "cuml-cu13", "cugraph-cu13", "cuvs-cu13", "pylibraft", "libraft", "libcuvs",
-             "librmm", "pylibraft-cu13", "raft-dask-cu13", "atalla-ai", "pydantic", "sqlglot", "typer", "pyyaml", "pip", "packaging")
+             "cudf-polars-cu13", "dask-cudf-cu13", "rmm-cu13", "cuml-cu13", "cugraph-cu13", "cuvs-cu13", "libcuvs-cu13", "pylibraft-cu13",
+             "libraft-cu13", "librmm-cu13", "raft-dask-cu13", "rapids-logger", "pydantic", "sqlglot", "typer", "pyyaml", "pip", "packaging")
 GITHUB_SOURCES = {"cupy-cuda13x": "cupy/cupy", "rmm-cu13": "rapidsai/rmm", "cudf-cu13": "rapidsai/cudf", "cuml-cu13": "rapidsai/cuml",
                   "cugraph-cu13": "rapidsai/cugraph", "cuvs-cu13": "rapidsai/cuvs", "marimo": "marimo-team/marimo", "duckdb": "duckdb/duckdb-python"}
 NVIDIA_PACKAGES = ("cudf-cu13", "cudf-polars-cu13", "dask-cudf-cu13", "rmm-cu13", "cuml-cu13", "cugraph-cu13", "cuvs-cu13", "libcuvs-cu13",
