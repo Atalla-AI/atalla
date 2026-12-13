@@ -31,15 +31,22 @@ def on_branch(commit: str, branch: str) -> bool:
     return git("merge-base", "--is-ancestor", commit, branch).returncode == 0
 
 
+def unfinished_or_failed(lines: list[str], own_run_id: str = "") -> list[str]:
+    """Problems among ``name<TAB>status<TAB>conclusion<TAB>details_url`` lines. The release run's own jobs are excluded: they are
+    check runs of the tagged commit too, and are necessarily still running while this verifier runs."""
+    runs = [line.split("\t") for line in lines if line.strip()]
+    runs = [r for r in runs if not (own_run_id and f"/actions/runs/{own_run_id}/" in (r[3] if len(r) > 3 else ""))]
+    if not runs:
+        return ["the tagged commit has no recorded check runs"]
+    return [f"{r[0]}: {r[1]}/{r[2]}" for r in runs if r[1] != "completed" or r[2] not in ("success", "skipped")]
+
+
 def ci_problems(commit: str, repository: str) -> list[str]:
-    done = subprocess.run(["gh", "api", f"repos/{repository}/commits/{commit}/check-runs", "--paginate", "--jq", ".check_runs[]|[.name,.status,.conclusion]|@tsv"],
+    done = subprocess.run(["gh", "api", f"repos/{repository}/commits/{commit}/check-runs", "--paginate", "--jq", ".check_runs[]|[.name,.status,.conclusion,.details_url]|@tsv"],
                           capture_output=True, text=True, check=False)
     if done.returncode != 0:
         return [f"could not read check runs: {done.stderr.strip()[:200]}"]
-    runs = [line.split("\t") for line in done.stdout.splitlines() if line.strip()]
-    if not runs:
-        return ["the tagged commit has no recorded check runs"]
-    return [f"{n}: {s}/{c}" for n, s, c in runs if s != "completed" or c not in ("success", "skipped")]
+    return unfinished_or_failed(done.stdout.splitlines(), os.environ.get("RUN_ID", ""))
 
 
 def main(argv=None) -> int:

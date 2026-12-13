@@ -114,3 +114,18 @@ def test_release_tag_must_be_on_the_default_branch(tmp_path):
     refused = run("v0.1.0-alpha.2")
     assert refused.returncode == 1 and "is not on main" in refused.stdout
     assert run("v9.9.9-alpha.1").returncode != 0  # missing tag
+
+
+def test_the_release_runs_own_jobs_do_not_block_its_ci_check():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("verify_release_tag", ROOT / "scripts" / "verify_release_tag.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    own = "build\tin_progress\t\thttps://github.com/o/r/actions/runs/777/job/1"
+    ci = "test\tcompleted\tsuccess\thttps://github.com/o/r/actions/runs/555/job/2"
+    assert module.unfinished_or_failed([own, ci], "777") == []
+    assert module.unfinished_or_failed([own, ci], "") == ["build: in_progress/"]  # without the run id nothing is excluded
+    failed = "dist\tcompleted\tfailure\thttps://github.com/o/r/actions/runs/555/job/3"
+    assert module.unfinished_or_failed([own, ci, failed], "777") == ["dist: completed/failure"]
+    assert module.unfinished_or_failed([own], "777") == ["the tagged commit has no recorded check runs"]
