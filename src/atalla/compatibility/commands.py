@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import inventory, metrics, policy, profiles, schema, scenarios
+from . import executor, inventory, metrics, policy, profiles, schema, scenarios
 
 
 def _load(path: Path) -> dict:
@@ -32,17 +32,32 @@ def diff(before: Path, after: Path):
     return result, 0 if result["identical"] else 1
 
 
-def plan(baseline: Path, report: Path, requested: list[str], extra_hosts: list[str]):
+def plan(baseline: Path, report: Path, requested: list[str], extra_hosts: list[str], nvidia_index: bool = False,
+         plan_out: Path | None = None):
     base, rep = _load(baseline), _load(report)
     bad = schema.validate_snapshot(base)
     if bad:
         return {"status": "BLOCKED", "problems": bad}, 2
-    verdict = policy.verify_plan(base, rep, requested, hosts=policy.DEFAULT_HOSTS + tuple(extra_hosts))
+    verdict = policy.verify_plan(base, rep, requested, hosts=policy.DEFAULT_HOSTS + tuple(extra_hosts), nvidia_index=nvidia_index)
     payload = verdict.as_dict()
     payload["baseline_fingerprint"] = base["fingerprint"]
     if verdict.status == policy.ACCEPT:
         payload["hashed_requirements"] = policy.hashed_requirements(rep)
+        record = executor.make_plan_record(base, rep, requested, verdict)
+        payload["plan_id"] = record["plan_id"]
+        if plan_out:
+            Path(plan_out).write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     return payload, 0 if verdict.status == policy.ACCEPT else 3
+
+
+def check_plan(plan_path: Path, current: Path, report: Path, requested: list[str], max_age: int):
+    problems = executor.check_freshness(_load(plan_path), _load(current), _load(report), requested, max_age_s=max_age)
+    return {"fresh": not problems, "problems": problems}, 0 if not problems else 3
+
+
+def install(plan_path: Path, report: Path, requested: list[str], confirm: bool, max_age: int):
+    result = executor.install(_load(plan_path), _load(report), requested, confirm=confirm, max_age_s=max_age)
+    return result, {"INSTALLED": 0, "REFUSED": 3, "FAILED_CLEAN": 1, "DIRTY": 4}[result["status"]]
 
 
 def verify(path: Path):

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0a6 (unreleased)
+
+Hardened (compatibility engine; CPU-only, no GPU validation)
+- Three fingerprints per snapshot: `versions` (the old `fingerprint`), `metadata` (Requires-Dist digests, extras, wheel tags, RECORD digest: moves
+  when dependency edges change even if no version does) and `environment` (Python ABI, platform, GPU model/architecture/driver, observed runtime API).
+  `env diff` reports `metadata_changed_same_version`. Unknown metadata (`null`) is distinct from empty (`[]`).
+- Plan verifier: real wheel ABI/platform tag check against the target (not the file suffix), wheel name/version identity, `Requires-Python`,
+  64-hex SHA-256 syntax, malformed/ambiguous metadata, unknown extras, target-only marker evaluation (unobserved fields are undeterminable,
+  never inherited from the host), pre-existing conflicts block when they touch the requested closure, opt-in NVIDIA index scoped to NVIDIA/RAPIDS names.
+- `env check-plan` (freshness, environment and artifact identity) and `env install` (explicit confirmation, hashed wheels, `--no-deps`; a partial
+  failure is reported `DIRTY` and never rolled back). Diagnostics are sanitised (credentials, query strings, home/temp paths, tokens, UUIDs).
+- Tests: 97 compatibility tests, 9 caught mutations (each asserted to change the source) plus 9 phase-2 scenarios beside the frozen 28.
+
 ## 0.1.0a5 (unreleased)
 
 Added (read-only dependency compatibility engine; CPU-only, nothing here installs anything or proves GPU compatibility)

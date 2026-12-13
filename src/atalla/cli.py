@@ -329,11 +329,33 @@ def env_diff(before: Path, after: Path):
 @command(env_app, "plan")
 def env_plan(baseline: Path, report: Annotated[Path, typer.Argument(help="`pip install --dry-run --report` JSON.")],
              requirement: Annotated[list[str], typer.Option("--require", "-r", help="Requested requirement (repeatable).")],
-             extra_host: Annotated[list[str], typer.Option("--allow-host", help="Extra https index host (default: PyPI only).")] = []):
+             extra_host: Annotated[list[str], typer.Option("--allow-host", help="Extra https index host (default: PyPI only).")] = [],
+             nvidia_index: Annotated[bool, typer.Option("--nvidia-index", help="Allow pypi.nvidia.com for NVIDIA/RAPIDS package names only.")] = False,
+             plan_out: Annotated[Optional[Path], typer.Option("--plan-out", help="Write the plan record for check-plan/install.")] = None):
     """Verify a pip dry-run report against a baseline snapshot. Exit 0 accept, 3 blocked or unverified."""
     from .compatibility import commands
 
-    _env_done(commands.plan(baseline, report, requirement, extra_host))
+    _env_done(commands.plan(baseline, report, requirement, extra_host, nvidia_index, plan_out))
+
+
+@command(env_app, "check-plan")
+def env_check_plan(plan: Path, current: Annotated[Path, typer.Argument(help="Fresh snapshot of the environment to install into.")],
+                   report: Path, requirement: Annotated[list[str], typer.Option("--require", "-r")],
+                   max_age: Annotated[int, typer.Option("--max-age", help="Seconds a plan stays usable.")] = 3600):
+    """Is an accepted plan still fresh, for this exact environment and these exact artifacts? Exit 0 yes, 3 no."""
+    from .compatibility import commands
+
+    _env_done(commands.check_plan(plan, current, report, requirement, max_age))
+
+
+@command(env_app, "install")
+def env_install(plan: Path, report: Path, requirement: Annotated[list[str], typer.Option("--require", "-r")],
+                confirm_install: Annotated[bool, typer.Option("--confirm-install", help="Required: this changes the current environment.")] = False,
+                max_age: Annotated[int, typer.Option("--max-age")] = 3600):
+    """Install a verified plan: hashed wheels only, --no-deps, no rollback. Exit 0 installed, 1 failed clean, 3 refused, 4 dirty."""
+    from .compatibility import commands
+
+    _env_done(commands.install(plan, report, requirement, confirm_install, max_age))
 
 
 @command(env_app, "verify")

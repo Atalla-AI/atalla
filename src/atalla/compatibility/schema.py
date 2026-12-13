@@ -6,7 +6,9 @@ import hashlib
 import json
 import re
 
-from .inventory import SNAPSHOT_SCHEMA, SOURCES, canon, fingerprint
+from packaging.requirements import InvalidRequirement, Requirement
+
+from .inventory import SNAPSHOT_SCHEMA, SOURCES, canon, fingerprint, fingerprints, requires_digest
 
 EVIDENCE_SCHEMA = "atalla.gpu-evidence/1"
 _SHA = re.compile(r"^[0-9a-f]{64}$")
@@ -50,8 +52,28 @@ def validate_snapshot(document: dict) -> list[str]:
     for path, key in _walk_keys(document):
         if key.lower() in _FORBIDDEN_KEYS:
             problems.append(f"forbidden key {path}")
+    for d in dists:
+        name = d.get("name")
+        requires, extras = d.get("requires_dist"), d.get("provides_extra")
+        if requires is not None:
+            if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
+                problems.append(f"{name}: requires_dist must be a list of strings or null")
+            else:
+                for line in requires:
+                    try:
+                        Requirement(line)
+                    except InvalidRequirement:
+                        problems.append(f"{name}: malformed requirement {line!r}")
+                if d.get("metadata_digest") and d["metadata_digest"] != requires_digest(requires):
+                    problems.append(f"{name}: metadata_digest does not match requires_dist")
+        if extras is not None and (not isinstance(extras, list) or len(set(extras)) != len(extras)):
+            problems.append(f"{name}: provides_extra must be a list of unique names or null")
+        if d.get("record_sha256") is not None and not re.fullmatch(r"[0-9a-f]{64}", str(d["record_sha256"])):
+            problems.append(f"{name}: record_sha256 is not sha256 hex")
     if document.get("fingerprint") != fingerprint(document):
         problems.append("fingerprint does not match the content")
+    if "fingerprints" in document and document["fingerprints"] != fingerprints(document):
+        problems.append("fingerprints (versions/metadata/environment) do not match the content")
     return problems
 
 
