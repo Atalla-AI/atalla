@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -10,13 +11,15 @@ import pytest
 from atalla.compatibility import release as R
 
 ROOT = Path(__file__).resolve().parents[1]
+# offline developer machines build with the already installed backend; CI (network) lets `build` create its own isolated environment
+ISOLATION = [] if importlib.util.find_spec("hatchling") is None else ["--no-isolation"]
 SCRIPT = ROOT / "scripts" / "make_release_assets.py"
 
 
 @pytest.fixture(scope="module")
 def dist(tmp_path_factory):
     out = tmp_path_factory.mktemp("dist")
-    built = subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--outdir", str(out), str(ROOT)], capture_output=True, text=True,
+    built = subprocess.run([sys.executable, "-m", "build", *ISOLATION, "--outdir", str(out), str(ROOT)], capture_output=True, text=True,
                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     assert built.returncode == 0, built.stderr[-600:]
     return out

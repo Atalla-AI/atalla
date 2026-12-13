@@ -39,6 +39,8 @@ def main(argv=None) -> int:
     parser.add_argument("--mode", required=True, choices=["a", "b"])
     parser.add_argument("--local-dir", type=Path)
     args = parser.parse_args(argv)
+    args.descriptor = args.descriptor.resolve()
+    args.local_dir = args.local_dir.resolve() if args.local_dir else None
     descriptor = json.loads(args.descriptor.read_text())
     problems = R.validate_descriptor(descriptor)
     if problems:

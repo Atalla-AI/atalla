@@ -4,6 +4,7 @@ Builds the real wheel from this tree with the already installed backend (no buil
 (a TEST fixture only; the notebooks never do this) and verifies it in a clean child interpreter.
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -17,6 +18,8 @@ import pytest
 from atalla.compatibility import release as R
 
 ROOT = Path(__file__).resolve().parents[1]
+# offline developer machines build with the already installed backend; CI (network) lets `build` create its own isolated environment
+ISOLATION = [] if importlib.util.find_spec("hatchling") is None else ["--no-isolation"]
 DEPS = os.pathsep.join(p for p in sys.path if p and Path(p).is_dir() and not (Path(p) / "atalla").is_dir())
 TAG = "v0.1.0-alpha.7"
 BASE = f"https://github.com/Atalla-AI/atalla/releases/download/{TAG}/"
@@ -25,7 +28,7 @@ BASE = f"https://github.com/Atalla-AI/atalla/releases/download/{TAG}/"
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     out = tmp_path_factory.mktemp("dist")
-    done = subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--wheel", "--outdir", str(out), str(ROOT)], capture_output=True, text=True,
+    done = subprocess.run([sys.executable, "-m", "build", *ISOLATION, "--wheel", "--outdir", str(out), str(ROOT)], capture_output=True, text=True,
                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     assert done.returncode == 0, done.stderr[-800:]
     wheel = next(out.glob("*.whl"))
