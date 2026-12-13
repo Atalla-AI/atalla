@@ -317,10 +317,24 @@ def verify_manifest(data: bytes, descriptor: dict) -> dict:
 
 
 # --- live environment -----------------------------------------------------------------------------------------------------------------
+def _unique_distributions() -> list:
+    """Every distribution on sys.path, each distinct dist-info folder once (a path listed twice on sys.path is the same installation)."""
+    seen, unique = set(), []
+    for dist in importlib.metadata.distributions():
+        location = getattr(dist, "_path", None)
+        key = str(Path(location).resolve()) if location is not None else None
+        if key is not None and key in seen:
+            continue
+        if key is not None:
+            seen.add(key)
+        unique.append(dist)
+    return unique
+
+
 def installed_versions() -> dict:
     """name -> version of every distribution visible to THIS interpreter; duplicates are reported, never silently merged."""
     seen: dict = {}
-    for dist in importlib.metadata.distributions():
+    for dist in _unique_distributions():
         name = dist.metadata["Name"]
         if name:
             seen.setdefault(canonicalize_name(name), []).append(dist.version)
@@ -372,7 +386,7 @@ def verify_installed(descriptor: dict, manifest_verified: bool = False, package:
     result = {"mode": "release-wheel", "tag": descriptor.get("tag"), "pinned_commit": descriptor.get("commit"), "version": descriptor.get("version"),
               "verified": False, "artifact_verified": False, "commit_verified": False, "problems": []}
     problems = result["problems"]
-    found = [d for d in importlib.metadata.distributions() if d.metadata["Name"] and canonicalize_name(d.metadata["Name"]) == canonicalize_name(package)]
+    found = [d for d in _unique_distributions() if d.metadata["Name"] and canonicalize_name(d.metadata["Name"]) == canonicalize_name(package)]
     if not found:
         problems.append("SDK_NOT_INSTALLED")
         return result
