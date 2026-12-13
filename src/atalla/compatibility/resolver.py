@@ -48,7 +48,7 @@ def constraint_lines(snapshot: dict) -> list[str]:
 
 
 def dry_run(snapshot: dict, requirements: list[str], *, runner=executor.default_runner, nvidia_index: bool = False,
-            timeout: int = DRY_RUN_TIMEOUT_S) -> dict:
+            timeout: int = DRY_RUN_TIMEOUT_S, modeled: bool = False) -> dict:
     requirements = check_requirements(requirements)
     with tempfile.TemporaryDirectory() as folder:
         constraints, report = Path(folder) / "constraints.txt", Path(folder) / "report.json"
@@ -57,6 +57,8 @@ def dry_run(snapshot: dict, requirements: list[str], *, runner=executor.default_
                 "--disable-pip-version-check", "-c", str(constraints)]
         if nvidia_index:
             args += ["--extra-index-url", NVIDIA_INDEX_URL]
+        if modeled:
+            args.append("--ignore-installed")  # the host is NOT the target: report the whole closure instead of what this host happens to lack
         code, output = runner(args + requirements, timeout)
         if code != 0 or not report.exists():
             return {"status": "RESOLVER_FAILED", "failure_class": policy.classify_resolver_failure(output), "pip_exit": code,
@@ -69,10 +71,32 @@ def dry_run(snapshot: dict, requirements: list[str], *, runner=executor.default_
             return {"status": "RESOLVER_FAILED", "failure_class": "UNKNOWN", "pip_exit": code, "tail": "report is not valid JSON"}
 
 
-def plan(snapshot: dict, requirements: list[str], *, runner=executor.default_runner, nvidia_index: bool = False) -> dict:
-    """dry run -> verify -> plan record. `install_allowed` is true only for an ACCEPT verdict."""
+def satisfied_by_baseline(snapshot: dict, report: dict) -> tuple[dict, list[str]]:
+    """Modeled runs only: drop report entries that are exactly a baseline distribution (same name and version) - on the real target pip would
+    not reinstall them. A same-name, different-version entry stays and is a real baseline change."""
+    installed = {canon(d["name"]): d["version"] for d in snapshot["distributions"]}
+    kept, dropped = [], []
+    for entry in report.get("install", []):
+        meta = entry.get("metadata", {}) if isinstance(entry, dict) else {}
+        name, version = canon(str(meta.get("name", ""))), meta.get("version")
+        if name and installed.get(name) == version:
+            dropped.append(f"{name}=={version}")
+        else:
+            kept.append(entry)
+    return {**report, "install": kept}, sorted(dropped)
+
+
+def plan(snapshot: dict, requirements: list[str], *, runner=executor.default_runner, nvidia_index: bool = False, modeled: bool = False) -> dict:
+    """dry run -> verify -> plan record. `install_allowed` is true only for an ACCEPT verdict.
+
+    ``modeled=True`` means this host is not the target (for example a laptop resolving against an observed molab snapshot): the verdict is a
+    prediction, labelled as such, and `install_allowed` stays false with no plan record (the installer would refuse it anyway: wrong environment).
+    """
     requirements = check_requirements(requirements)
-    resolved = dry_run(snapshot, requirements, runner=runner, nvidia_index=nvidia_index)
+    resolved = dry_run(snapshot, requirements, runner=runner, nvidia_index=nvidia_index, modeled=modeled)
+    satisfied: list[str] = []
+    if modeled and resolved["status"] == "REPORT":
+        resolved["report"], satisfied = satisfied_by_baseline(snapshot, resolved["report"])
     if resolved["status"] != "REPORT":
         return {"status": "RESOLVER_FAILED", "install_allowed": False, "requirements": requirements, "resolver": resolved,
                 "baseline_fingerprints": snapshot.get("fingerprints")}
@@ -80,6 +104,11 @@ def plan(snapshot: dict, requirements: list[str], *, runner=executor.default_run
     out = {"status": verdict.status, "install_allowed": verdict.status == policy.ACCEPT, "requirements": requirements,
            "verdict": verdict.as_dict(), "baseline_fingerprints": snapshot.get("fingerprints"),
            "explanation": [" -> ".join(v["chain"]) + f": {v['code']} ({v['detail']})" for v in verdict.violations][:20]}
+    if modeled:
+        out.update({"mode": "modeled", "install_allowed": False, "satisfied_by_baseline": satisfied,
+                    "note": "predicted against an observed snapshot from another host; not a run in the target environment"})
+        return out
+    out["mode"] = "live"
     if verdict.status == policy.ACCEPT:
         out["plan_record"] = executor.make_plan_record(snapshot, resolved["report"], requirements, verdict)
         out["report"] = resolved["report"]

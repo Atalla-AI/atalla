@@ -115,13 +115,13 @@ def issues(events_path: Path, existing: Path | None, max_new: int):
     return upstream.issue_plan(_load(events_path)["events"], known, max_new=max_new), 0
 
 
-def resolve(snapshot_path: Path, requirements: list[str], profile: str | None, nvidia_index: bool, output: Path):
+def resolve(snapshot_path: Path, requirements: list[str], profile: str | None, nvidia_index: bool, output: Path, modeled: bool = False):
     snap = _load(snapshot_path)
     bad = schema.validate_snapshot(snap)
     if bad:
         return {"problems": bad}, 2
     try:
-        result = resolver.plan_profile(snap, profile, nvidia_index=nvidia_index) if profile else resolver.plan(snap, requirements, nvidia_index=nvidia_index)
+        result = resolver.plan_profile(snap, profile, nvidia_index=nvidia_index, modeled=modeled) if profile else resolver.plan(snap, requirements, nvidia_index=nvidia_index, modeled=modeled)
     except resolver.RequestError as error:
         return {"problems": [str(error)]}, 2
     Path(output).write_text(json.dumps(result, indent=1, sort_keys=True, default=str) + "\n")

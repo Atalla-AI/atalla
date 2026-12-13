@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
-      - run: python -m pip install -e ".[dev,mcp,marimo]"
+      - run: python -m pip install -e ".[dev,mcp,marimo]" build  # build: the release-wheel tests build the real wheel
       - run: python -m pytest -q
   dist:
     # Builds the wheel and sdist, then installs each into an isolated --target folder (no virtualenv) and smoke-tests it.
@@ -38,6 +38,25 @@ jobs:
           python scripts/check_release.py --licenses
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: {name: dist, path: dist/, retention-days: 7}
+  release-rehearsal:
+    # Everything the release workflow does after the build, rehearsed with a throw-away tag and commit and local files in place of GitHub URLs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [a, b]
+    env: {CUDA_VISIBLE_DEVICES: "", ATALLA_CPU_ONLY: "1", MODE: "${{ matrix.mode }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - run: python -m pip install build packaging
+      - run: python -m build --outdir dist
+      - run: |
+          echo '{"checks": {"rehearsal": "ci"}}' > validation.json
+          python scripts/make_release_assets.py --dist dist --tag v0.1.0-alpha.7 --commit "$(git rev-parse HEAD)" --run-id 1 --validation validation.json
+      - run: python scripts/verify_release_install.py --descriptor dist/release-descriptor.json --mode "$MODE" --local-dir dist
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

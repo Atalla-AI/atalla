@@ -1,5 +1,6 @@
 """The release tooling is part of the product: it decides what may be uploaded."""
 
+import shutil
 import importlib.util
 import sys
 from pathlib import Path
@@ -37,7 +38,39 @@ def test_release_workflow_cannot_publish_elsewhere():
     for forbidden in check_release.FORBIDDEN_IN_WORKFLOWS:
         assert forbidden not in text
     assert "--verify-tag" in text and "--prerelease" in text
-    assert text.count("contents: write") == 1
+    assert text.count("contents: write") == 1 and "--draft" in text and "--latest=false" in text
+    assert text.count("id-token: write") == 1 and text.count("attestations: write") == 1  # only the attest job
+
+
+def _write_release(tmp_path, monkeypatch, body):
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "release.yml").write_text(body)
+    monkeypatch.setattr(check_release, "ROOT", tmp_path)
+    problems = []
+    check_release.check_workflows(problems)
+    return " ".join(problems)
+
+
+def test_oidc_is_confined_to_the_attest_job(tmp_path, monkeypatch):
+    header = "name: r\non:\n  workflow_dispatch:\n    inputs: {tag: {required: true, type: string}}\npermissions:\n  contents: read\njobs:\n"
+    release = "  release:\n    runs-on: x\n    permissions: {contents: write}\n    steps:\n      - run: echo hi\n"
+    wrong = header + "  build:\n    runs-on: x\n    permissions: {contents: read, id-token: write}\n    steps:\n      - run: echo hi\n" + release
+    assert "only the 'attest' job may request id-token" in _write_release(tmp_path, monkeypatch, wrong)
+    broad = header + "  attest:\n    runs-on: x\n    permissions: {contents: write, id-token: write, attestations: write}\n    steps:\n      - run: echo hi\n" + release
+    shutil.rmtree(tmp_path / ".github")
+    joined = _write_release(tmp_path, monkeypatch, broad)
+    assert "attest job must hold exactly" in joined and "only the 'release' job may hold contents: write" in joined
+
+
+def test_other_workflows_may_not_request_oidc(tmp_path, monkeypatch):
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text("name: c\non: push\npermissions:\n  id-token: write\njobs: {}\n")
+    monkeypatch.setattr(check_release, "ROOT", tmp_path)
+    problems = []
+    check_release.check_workflows(problems)
+    assert "id-token is only allowed in release.yml" in " ".join(problems)
 
 
 def test_workflow_guard_detects_a_dangerous_workflow(tmp_path, monkeypatch):

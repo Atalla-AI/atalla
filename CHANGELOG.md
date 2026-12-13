@@ -1,6 +1,23 @@
 # Changelog
 
-## 0.1.0a6 (unreleased)
+## 0.1.0a7 (unreleased)
+
+Added (release wheel identity; CPU alpha, GitHub-only)
+- `atalla.compatibility.release` (standard library + `packaging`, never imports `atalla`): validates a pinned release descriptor, downloads the wheel and
+  `release-manifest.json` from official GitHub release URLs only (redirect hosts checked, size capped), inspects the wheel without installing it
+  (name/version/tag, `RECORD` hashes for every member, no bytecode or compiled files), checks the wheel's requirements against the environment it will
+  be installed into, and verifies an installed SDK against `RECORD` rows, duplicates, unrecorded files, `direct_url.json` and import origin.
+  Hashes and the manifest bind bytes to the PINNED descriptor; they are not a signature.
+- Release workflow: `release-manifest.json`, `SHA256SUMS`, `release-validation.json`, `compatibility-profiles.json`, GitHub build attestation of the wheel
+  and sdist (separate job, narrowly scoped permissions), draft staging with a download check before publication, and a post-publication install smoke
+  from the real release URL.
+- `atalla env resolve --modeled`: for a host that is NOT the snapshot's environment. Found by running the real molab inventory of 2026-12-13 through the
+  planner on a laptop: the laptop lacked two baseline packages, so pip proposed them and the verifier called them replaced. Modeled mode resolves with
+  `--ignore-installed`, drops entries that equal a baseline distribution exactly, keeps any different version as a real change, labels the result
+  `modeled` and never allows installation.
+- Tests no longer contain a developer's home path.
+
+## 0.1.0a6
 
 Added (dry-run resolver)
 - `atalla env resolve`: runs `pip install --dry-run --report` with every baseline distribution pinned in a constraints file (so pip cannot propose a

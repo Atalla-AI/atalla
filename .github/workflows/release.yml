@@ -1,13 +1,15 @@
 # Manual-only GitHub PRE-release of the CPU SDK. Nothing is published to PyPI or any other index.
-# 1. Create and push the tag yourself (e.g. v0.1.0-alpha.2) after the release PR is merged.
-# 2. Run this workflow from the Actions tab with that tag. It refuses to run if the tag does not exist,
-#    does not match the package version, or any test/build/smoke check fails.
+# 1. Merge the release PR; create and push the ANNOTATED tag yourself (e.g. v0.1.0-alpha.7) on the exact merged, CI-green commit.
+# 2. Run this workflow from the Actions tab with that tag. It refuses a tag that is missing, off main, without green CI, or that
+#    does not match the package version.
+# build (read only) -> attest (the only job with id-token/attestations) -> release (the only job that can write releases; draft first,
+# assets compared with the local SHA256SUMS, then published as a pre-release) -> verify-published (real URLs, clean runners).
 name: release
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release, e.g. v0.1.0-alpha.2"
+        description: "Existing tag to release, e.g. v0.1.0-alpha.7"
         required: true
         type: string
 permissions:
@@ -24,8 +26,11 @@ jobs:
       checks: read
     env:
       TAG: ${{ inputs.tag }}
+      RUN_ID: ${{ github.run_id }}
       CUDA_VISIBLE_DEVICES: ""
       ATALLA_CPU_ONLY: "1"
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - name: Validate the tag name
         run: |
@@ -37,32 +42,120 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
-      - run: python -m pip install -e ".[dev,mcp,marimo]"
+      - id: commit
+        run: echo "commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")" >> "$GITHUB_OUTPUT"
+      - run: python -m pip install -e ".[dev,mcp,marimo]" build
       - name: The tag must be on the default branch and its commit must have passing CI
         env: {GH_TOKEN: "${{ github.token }}", GITHUB_REPOSITORY: "${{ github.repository }}"}
         run: python scripts/verify_release_tag.py --tag "$TAG" --branch origin/main --require-ci
       - run: python scripts/check_release.py --tag "$TAG"  # PyYAML comes with the SDK dependencies
-      - run: python -m pytest -q
-      - run: python -m build --outdir dist
+      - name: Tests
+        run: |
+          set -o pipefail
+          python -m pytest -q -p no:cacheprovider | tee pytest-summary.txt
+      - name: Build (reproducible timestamps from the tagged commit)
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" python -m build --outdir dist
       - run: python scripts/smoke_dist.py dist/*.whl
       - run: python scripts/smoke_dist.py dist/*.tar.gz
-      - run: cd dist && sha256sum * > SHA256SUMS
+      - name: Validation record
+        env: {COMMIT: "${{ steps.commit.outputs.commit }}"}
+        run: |
+          python - <<'PY'
+          import json, os, re
+          summary = open("pytest-summary.txt").read().strip().splitlines()[-1]
+          json.dump({"checks": {"tag_on_main_with_green_ci": "passed", "check_release": "passed", "pytest": summary, "smoke_wheel": "passed", "smoke_sdist": "passed"},
+                     "python": "3.13", "cpu_only": True, "workflow_run_id": os.environ["RUN_ID"], "commit": os.environ["COMMIT"]},
+                    open("validation.json", "w"), indent=1)
+          PY
+      - name: Release metadata (manifest, descriptor, profiles, SHA256SUMS)
+        env: {COMMIT: "${{ steps.commit.outputs.commit }}"}
+        run: python scripts/make_release_assets.py --dist dist --tag "$TAG" --commit "$COMMIT" --run-id "$RUN_ID" --validation validation.json
+      - run: cat dist/SHA256SUMS
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: {name: dist, path: dist/, retention-days: 7, if-no-files-found: error}
-  release:
+  attest:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: dist, path: dist}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+  release:
+    needs: [build, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
       TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: dist, path: dist}
-      - name: "Create the pre-release (--verify-tag means the tag must already exist; this never creates one)"
+      - name: Notes
         run: |
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "$TAG" \
-            --notes "Alpha pre-release of the CPU SDK. Distributed through GitHub only. GPU engines and the native CUDA library are experimental and not part of this release."
+          cat > notes.md <<'NOTES'
+          **Alpha pre-release of the CPU SDK. Distributed through GitHub only (no PyPI).** Python 3.13.
+
+          Validation scope: CPU tests, wheel and sdist build, install smoke on a clean CPU runner. **No GPU validation of any profile.** Full RAPIDS compatibility
+          with molab is blocked or unknown. No GPU dependency is installed or required by this release. Not a stable release; it makes no compatibility percentage claim.
+
+          Verify before use: `sha256sum -c SHA256SUMS`; `gh attestation verify <wheel> --repo Atalla-AI/atalla` (the build attestation is a separate check from the hashes).
+          `release-manifest.json` binds the tag and commit to the exact asset hashes; `release-descriptor.json` holds the values consumers pin.
+          NOTES
+      - name: "Create a DRAFT pre-release (--verify-tag: the tag must already exist; this never creates one)"
+        run: |
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --draft --title "$TAG" --notes-file notes.md
+      - name: Compare the draft's assets with the locally built files
+        run: python scripts/verify_draft_release.py --tag "$TAG" --repo "$GITHUB_REPOSITORY" --dist dist --expect-draft
+      - name: Publish (still a pre-release, never latest)
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+      - name: Compare the published assets
+        run: python scripts/verify_draft_release.py --tag "$TAG" --repo "$GITHUB_REPOSITORY" --dist dist
+  verify-published:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [a, b]
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      CUDA_VISIBLE_DEVICES: ""
+      ATALLA_CPU_ONLY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: dist, path: built}
+      - run: python -m pip install packaging  # the verifier is stdlib + packaging; the SDK itself is installed from the release, with its dependencies, by the next step
+      - name: Install from the REAL release URLs and verify (descriptor pinned from this workflow's own build)
+        env: {MODE: "${{ matrix.mode }}"}
+        run: python scripts/verify_release_install.py --descriptor built/release-descriptor.json --mode "$MODE"
+      - name: Verify the build attestation of the published wheel and sdist
+        run: |
+          mkdir rel && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir rel --pattern '*.whl' --pattern '*.tar.gz'
+          for f in rel/*; do gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"; done

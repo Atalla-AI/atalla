@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FORBIDDEN_IN_WORKFLOWS = ["pypa/gh-action-pypi-publish", "twine ", "id-token: write", "npm publish",
+FORBIDDEN_IN_WORKFLOWS = ["pypa/gh-action-pypi-publish", "twine ", "npm publish", "--clobber", "gh release delete", "gh release upload",
                           "pip upload", "testpypi", "test.pypi", "upload.pypi", "huggingface-cli upload",
                           "pull_request_target", "git tag", "git push"]
 COPYLEFT = re.compile(r"\b(A?GPL|SSPL|Commons Clause|Proprietary)\b", re.I)
@@ -56,6 +56,8 @@ def check_workflows(problems):
                 problems.append(f"{path.name}: contains forbidden '{bad}'")
         if re.search(r"uses:\s*\S+@(?![0-9a-f]{40}\b)", text):
             problems.append(f"{path.name}: an action is not pinned to a commit SHA")
+        if "id-token" in text and path.name != "release.yml":
+            problems.append(f"{path.name}: id-token is only allowed in release.yml (build attestation job)")
         if "permissions:" not in text:
             problems.append(f"{path.name}: no explicit permissions")
     release = ROOT / ".github" / "workflows" / "release.yml"
@@ -73,6 +75,11 @@ def check_workflows(problems):
         if doc.get("permissions") != {"contents": "read"}:
             problems.append("release.yml: top-level permissions must be exactly contents: read")
         writers = [name for name, job in doc["jobs"].items() if (job.get("permissions") or {}).get("contents") == "write"]
+        oidc = [name for name, job in doc["jobs"].items() if "id-token" in (job.get("permissions") or {})]
+        if oidc != ["attest"]:
+            problems.append(f"release.yml: only the 'attest' job may request id-token, found {oidc}")
+        elif doc["jobs"]["attest"].get("permissions") != {"contents": "read", "id-token": "write", "attestations": "write"}:
+            problems.append("release.yml: the attest job must hold exactly contents: read, id-token: write, attestations: write")
         if writers != ["release"]:
             problems.append(f"release.yml: only the 'release' job may hold contents: write, found {writers}")
 
