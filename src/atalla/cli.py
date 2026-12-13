@@ -397,11 +397,12 @@ def env_report(catalog: Annotated[Optional[Path], typer.Option("--catalog")] = N
 def env_resolve(snapshot: Path, output: Annotated[Path, typer.Option("--output", "-o")],
                 requirement: Annotated[list[str], typer.Option("--require", "-r")] = [],
                 profile: Annotated[Optional[str], typer.Option("--profile", help="A profile from `env profiles`.")] = None,
-                nvidia_index: Annotated[bool, typer.Option("--nvidia-index")] = False):
+                nvidia_index: Annotated[bool, typer.Option("--nvidia-index")] = False,
+                modeled: Annotated[bool, typer.Option("--modeled", help="This host is NOT the snapshot's environment: predict only (never installable).")] = False):
     """Dry-run plan with pip's resolver (baseline pinned, nothing installed), then verify it. Exit 0 accept, 1 resolver failed, 3 blocked/unverified."""
     from .compatibility import commands
 
-    _env_done(commands.resolve(snapshot, requirement, profile, nvidia_index, output))
+    _env_done(commands.resolve(snapshot, requirement, profile, nvidia_index, output, modeled))
 
 
 @command(env_app, "scan")

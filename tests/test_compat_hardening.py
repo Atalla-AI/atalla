@@ -215,10 +215,10 @@ def test_nvidia_index_is_opt_in_and_name_scoped():
 
 # ---- sanitising ---------------------------------------------------------------------------------------------------
 def test_sanitize_removes_credentials_paths_tokens_and_uuids():
-    raw = ("fetch https://user:pw@files.pythonhosted.org/p/x.whl?token=abc#frag failed in /home/waqasm86/work/x.py "
-           "ghp_" + "A" * 30 + " GPU-12345678-1234-1234-1234-123456789012 /media/waqasm86/External1/a /tmp/pytest-of-x/y")
+    raw = ("fetch https://user:pw@files.pythonhosted.org/p/x.whl?token=abc#frag failed in /home/alice/work/x.py "
+           "ghp_" + "A" * 30 + " GPU-12345678-1234-1234-1234-123456789012 /media/example/External1/a /tmp/pytest-of-x/y")
     clean = sanitize(raw)
-    for secret in ("user:pw", "token=abc", "frag", "waqasm86", "ghp_", "12345678-1234", "/tmp/pytest"):
+    for secret in ("user:pw", "token=abc", "frag", "alice", "ghp_", "12345678-1234", "/tmp/pytest"):
         assert secret not in clean
     assert "files.pythonhosted.org/p/x.whl" in clean
 

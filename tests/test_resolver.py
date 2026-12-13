@@ -72,9 +72,9 @@ def test_resolver_failures_are_classified_and_never_install(output, klass):
 
 def test_failure_output_is_sanitised():
     out = resolver.plan(scenarios.model_baseline(), ["x"], runner=FakePip(
-        code=1, output="ERROR: boom at /home/waqasm86/.cache/pip token ghp_" + "A" * 30 + " https://u:p@pypi.org/x?k=v"))
+        code=1, output="ERROR: boom at /home/alice/.cache/pip token ghp_" + "A" * 30 + " https://u:p@pypi.org/x?k=v"))
     blob = json.dumps(out)
-    assert "waqasm86" not in blob and "ghp_" not in blob and "u:p@" not in blob and "k=v" not in blob
+    assert "alice" not in blob and "ghp_" not in blob and "u:p@" not in blob and "k=v" not in blob
 
 
 def test_blocked_plans_explain_the_chain_and_offer_no_install():
@@ -102,3 +102,42 @@ def test_cli_validates_snapshot_and_input(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text("{\"schema\": \"x\"}")
     assert runner.invoke(app, ["env", "resolve", str(bad), "-o", str(tmp_path / "p.json"), "-r", "x"]).exit_code == 2
+
+
+# --- modeled mode: the host is not the target (found by running the real molab snapshot of 2026-12-13 through the planner on a laptop) ------------
+def numpy_version(snap):
+    return next(d["version"] for d in snap["distributions"] if d["name"] == "numpy")
+
+
+def test_live_mode_still_treats_a_same_version_reinstall_as_a_baseline_change():
+    snap = scenarios.model_baseline()
+    report = {"install": [E("cupy-cuda13x", "14.1.1", ["numpy>=2"], file=CUPY_FILE), E("numpy", numpy_version(snap), [])]}
+    out = resolver.plan(snap, ["cupy-cuda13x>=14.1.1,<15"], runner=FakePip(report))
+    assert out["status"] == "BLOCKED" and out["mode"] == "live" and any("BASELINE_REPLACED" in line for line in out["explanation"])
+
+
+def test_modeled_mode_drops_only_exact_baseline_entries_and_is_never_installable():
+    snap = scenarios.model_baseline()
+    fake = FakePip({"install": [E("cupy-cuda13x", "14.1.1", ["numpy>=2"], file=CUPY_FILE), E("numpy", numpy_version(snap), [])]})
+    out = resolver.plan(snap, ["cupy-cuda13x>=14.1.1,<15"], runner=fake, modeled=True)
+    assert "--ignore-installed" in fake.calls[0] and "--force-reinstall" not in fake.calls[0]
+    assert out["status"] == "ACCEPT" and out["mode"] == "modeled" and out["install_allowed"] is False and "plan_record" not in out
+    assert out["satisfied_by_baseline"] == [f"numpy=={numpy_version(snap)}"] and "not a run in the target" in out["note"]
+
+
+def test_modeled_mode_still_blocks_a_different_version_of_a_baseline_package():
+    snap = scenarios.model_baseline()
+    fake = FakePip({"install": [E("cupy-cuda13x", "14.1.1", ["numpy>=2"], file=CUPY_FILE), E("numpy", "9.9.9", [])]})
+    out = resolver.plan(snap, ["cupy-cuda13x>=14.1.1,<15"], runner=fake, modeled=True)
+    assert out["status"] == "BLOCKED" and out["install_allowed"] is False and any("BASELINE_CHANGED" in line for line in out["explanation"])
+
+
+def test_modeled_resolver_failures_are_still_reported_as_failures():
+    out = resolver.plan(scenarios.model_baseline(), ["cupy-cuda13x>=14.1.1,<15"], runner=FakePip(None, 1, "ERROR: No matching distribution found"), modeled=True)
+    assert out["status"] == "RESOLVER_FAILED" and out["install_allowed"] is False
+
+
+def test_cli_exposes_the_modeled_flag(tmp_path):
+    from atalla.cli import app as cli
+    result = CliRunner().invoke(cli, ["env", "resolve", "--help"])
+    assert "--modeled" in result.output
