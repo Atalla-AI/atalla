@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.0a7 (unreleased)
+## 0.1.0a8 (unreleased)
+
+0.1.0a7 was never released: its tag `v0.1.0-alpha.7` was pushed, but the release workflow stopped at its own tag check (the run counted its own
+running job as unfinished CI) before building any asset. The tag stays as an unreleased marker and is not reused. Fixed here: the tag verifier
+ignores the release run's own jobs. Everything listed below for a7 ships in a8.
+
+### Release (carried from a7)
 
 Added (release wheel identity; CPU alpha, GitHub-only)
 - `atalla.compatibility.release` (standard library + `packaging`, never imports `atalla`): validates a pinned release descriptor, downloads the wheel and
