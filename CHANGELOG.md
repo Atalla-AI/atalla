@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.0a5 (unreleased)
+
+Changed (RAPIDS worker, still experimental; no real GPU run of any of this exists)
+- The worker runs in the notebook's OWN environment: `ATALLA_RAPIDS_PYTHON=current` names the interpreter that runs the SDK (an absolute
+  path to another Python still works, for example the isolated venv of notebook 09). It is still a fresh worker process (`python -I`),
+  so the notebook kernel never imports a GPU library. Evidence records `same_interpreter`.
+- Worker v3 imports only what an operation needs: `jaccard_pairs`, `cuvs_search` and the new `dedupe_exact_cupy` need CuPy (and cuVS)
+  but NOT cuDF; Parquet in/out goes through PyArrow for them. `probe` smoke-tests `components` (default CuPy) and reports `detect`ed
+  components (cuDF, cuVS) as available or not, never as an error. Its backend label is `rapids-diagnostic-gpu`.
+- `dedupe_exact_cupy` (backend `cupy-gpu`): exact first-occurrence dedupe of integer, boolean, date and string keys (null equals null) with
+  a 128-bit hash for grouping and a byte-for-byte verification of every group; a hash collision raises `HASH_COLLISION` instead of
+  returning a wrong mask. Bounded to 5,000,000 rows and 64 MiB of key text. `rapids.dedupe_exact(..., engine="auto"|"cudf"|"cupy")`.
+- Backend selection looks at what the probe found: without cuDF, `dedupe_exact` steps use the CuPy path and `filter`/`profile`/`aggregate`
+  fall back (when allowed) with a reason that names cuDF, or refuse in strict GPU mode.
+- Extras `gpu-cupy` and `gpu-cuvs`: packages whose installation leaves molab's preinstalled packages unchanged (checked with pip's resolver
+  in a dry run). cuDF-based extras are deliberately absent.
+
 ## 0.1.0a4 (unreleased)
 
 Added (RAPIDS worker, still experimental; no real GPU run of any of this exists)

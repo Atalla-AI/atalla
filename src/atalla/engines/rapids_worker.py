@@ -1,13 +1,16 @@
-"""Versioned RAPIDS worker. Runs in a SEPARATE interpreter that has RAPIDS installed.
+"""Versioned RAPIDS worker: a separate PROCESS, started by the SDK with ``<python> -I``.
 
-    <rapids python> -I rapids_worker.py REQUEST.json RESPONSE.json WORKDIR
+    <python> -I rapids_worker.py REQUEST.json RESPONSE.json WORKDIR
 
-Standard library only at import time: it never imports ``atalla`` or any CPU dependency of the parent, so
-the parent (Polars 2 / PyArrow 24) and the worker (for example RAPIDS 26.08 with Polars 1.x / PyArrow 23)
-may have incompatible versions. GPU libraries are imported inside the operations only.
+The interpreter is either a separate environment that has RAPIDS (the historical notebook 09 design) or the
+SAME environment the notebook already runs in (``ATALLA_RAPIDS_PYTHON=current``, the molab-native design): a
+fresh process isolates CUDA state and crashes from the notebook kernel, and it imports GPU libraries that the
+kernel has never loaded. Standard library only at import time: it never imports ``atalla``. GPU libraries and
+PyArrow are imported inside the operations only, and an operation imports only what it needs: the CuPy
+operations (``jaccard_pairs``, ``dedupe_exact_cupy``) and ``cuvs_search`` do not need cuDF.
 
 * One typed JSON request in, one typed JSON response out. No pickle, eval, shell or user code.
-* Operations are an allowlist: ``probe``, ``filter``, ``dedupe_exact``, ``profile``.
+* Operations are an allowlist (see ``OPERATIONS``).
 * Input and output files must live inside WORKDIR (symlinks refused); the input SHA-256 is verified first.
 * Row data never goes into the response. Row-level results are written as a one-column Parquet mask.
 * Every GPU operation ends with a device synchronization that is recorded in the response.
@@ -20,9 +23,13 @@ import time
 from pathlib import Path
 
 PROTOCOL = "atalla.rapids-worker/1"
-WORKER_VERSION = "2"
-OPERATIONS = ("probe", "filter", "dedupe_exact", "profile", "aggregate", "jaccard_pairs", "cuvs_search",
+WORKER_VERSION = "3"
+OPERATIONS = ("probe", "filter", "dedupe_exact", "dedupe_exact_cupy", "profile", "aggregate", "jaccard_pairs", "cuvs_search",
               "diag_cudf_polars", "diag_dask_cudf", "diag_rmm", "diag_cuml_kmeans", "diag_cugraph_pagerank")
+CUDF_OPERATIONS = ("filter", "dedupe_exact", "profile", "aggregate", "diag_cudf_polars", "diag_dask_cudf", "diag_cuml_kmeans",
+                   "diag_cugraph_pagerank")  # everything else needs CuPy (and cuVS for cuvs_search) only
+MAX_DEDUPE_ROWS = 5_000_000
+MAX_DEDUPE_BYTES = 64 * 1024 * 1024
 MAX_JACCARD_ROWS = 20000
 MAX_PAIRS = 1_000_000
 MAX_VECTORS = 2_000_000
@@ -36,11 +43,14 @@ def backend_for(operation: str) -> str:
     """Name of the GPU stack that really did the work (kept identical in rapids.py)."""
     if operation == "cuvs_search":
         return "cuvs-gpu"
-    if operation == "jaccard_pairs":
+    if operation in ("jaccard_pairs", "dedupe_exact_cupy"):
         return "cupy-gpu"
-    return "rapids-diagnostic-gpu" if operation.startswith("diag_") else "cudf-gpu"
-PACKAGES = ("cudf-cu13", "rmm-cu13", "cudf-polars-cu13", "dask-cudf-cu13", "cuml-cu13",
-            "cugraph-cu13", "cupy-cuda13x", "cuvs-cu13", "polars", "pyarrow", "numpy")
+    return "rapids-diagnostic-gpu" if operation.startswith("diag_") or operation == "probe" else "cudf-gpu"
+
+
+PACKAGES = ("cudf-cu13", "rmm-cu13", "cudf-polars-cu13", "dask-cudf-cu13", "cuml-cu13", "cugraph-cu13", "cupy-cuda13x",
+            "cuvs-cu13", "pylibraft-cu13", "polars", "pyarrow", "pandas", "numpy", "numba", "llvmlite", "cuda-toolkit",
+            "cuda-bindings", "nvidia-nvjitlink")
 FILTER_OPS = ("eq", "ne", "gt", "ge", "lt", "le", "not_null", "is_null")
 
 
@@ -113,6 +123,31 @@ def device(cupy) -> dict:
             "runtime_version": cupy.cuda.runtime.runtimeGetVersion()}
 
 
+def load_arrow(workdir: Path, request: dict, key: str = "input"):
+    """Read an input Parquet with PyArrow (hash and row count verified). Needs no cuDF."""
+    import pyarrow.parquet as parquet
+
+    source = request[key]
+    path = inside(workdir, source["path"], True)
+    if sha256_file(path) != source["sha256"]:
+        raise WorkerError("INPUT_HASH_MISMATCH", "input file does not match the requested SHA-256")
+    table = parquet.read_table(str(path))
+    if table.num_rows != source["rows"]:
+        raise WorkerError("INPUT_SHAPE_MISMATCH", "input row count differs from the request")
+    return table
+
+
+def write_arrow(workdir: Path, request: dict, columns: dict) -> dict:
+    """Write host NumPy columns as the requested result Parquet and describe it."""
+    import pyarrow as pa
+    import pyarrow.parquet as parquet
+
+    target = inside(workdir, request["output"]["path"], False)
+    table = pa.table({name: pa.array(values) for name, values in columns.items()})
+    parquet.write_table(table, str(target))
+    return {"path": request["output"]["path"], "sha256": sha256_file(target), "rows": int(table.num_rows)}
+
+
 def load(workdir: Path, request: dict, cudf, key: str = "input"):
     source = request[key]
     path = inside(workdir, source["path"], True)
@@ -140,12 +175,165 @@ def write_mask(workdir: Path, request: dict, mask) -> dict:
     return {"path": request["output"]["path"], "sha256": sha256_file(target), "rows": int(len(mask))}
 
 
-def op_probe(workdir, request, cupy, cudf):
-    result = cudf.Series([1, 2, 3]).sum()
-    if int(result) != 6:
-        raise WorkerError("OPERATION_ERROR", "cuDF smoke sum was wrong")
-    outcome = {"smoke": "cudf.Series.sum == 6", "operations": list(OPERATIONS)}
-    if "cuvs" in (request.get("params") or {}).get("components", []):
+# --- exact dedupe with CuPy only (array-module generic: the CPU tests run the same code with NumPy) -------------
+M64 = (1 << 64) - 1
+
+
+def mix64(xp, values):
+    """splitmix64 finalizer on a uint64 array (a bijection, so equal inputs stay equal and distinct inputs stay distinct)."""
+    u = xp.uint64
+    x = values + u(0x9E3779B97F4A7C15)
+    x = (x ^ (x >> u(30))) * u(0xBF58476D1CE4E5B9)
+    x = (x ^ (x >> u(27))) * u(0x94D049BB133111EB)
+    return x ^ (x >> u(31))
+
+
+def string_row_hash(xp, data, offsets, seed, base):
+    """64-bit polynomial hash of every row of a UTF-8 column given as (bytes, offsets). Vectorized, no atomics:
+    a prefix sum of (byte+1)*base**position over all bytes, differenced per row (uint64 arithmetic wraps)."""
+    u = xp.uint64
+    rows = int(offsets.shape[0]) - 1
+    lengths = offsets[1:] - offsets[:-1]
+    total = int(data.shape[0])
+    if total == 0:
+        return mix64(xp, lengths.astype("uint64") + u(seed))
+    longest = int(lengths.max())
+    powers = xp.concatenate([xp.ones(1, dtype="uint64"), xp.cumprod(xp.full(max(longest - 1, 1), base, dtype="uint64"))])
+    position = xp.arange(total, dtype="int64") - xp.repeat(offsets[:-1], lengths)
+    weights = (data.astype("uint64") + u(1)) * powers[position]
+    prefix = xp.concatenate([xp.zeros(1, dtype="uint64"), xp.cumsum(weights, dtype="uint64")])
+    return mix64(xp, (prefix[offsets[1:]] - prefix[offsets[:-1]]) + lengths.astype("uint64") * u(0xD6E8FEB86659FD93) + u(seed))
+
+
+def column_hashes(xp, column, rows):
+    """(h1, h2) for one key column; ``column`` is {"kind": "int", values, null} or {"kind": "string", data, offsets, null}."""
+    u = xp.uint64
+    if column["kind"] == "int":
+        raw = column["values"].astype("int64").view("uint64")
+        h1, h2 = mix64(xp, raw), mix64(xp, raw ^ u(0xA5A5A5A5A5A5A5A5))
+    else:
+        h1 = string_row_hash(xp, column["data"], column["offsets"], 0x1234567, 1099511628211)
+        h2 = string_row_hash(xp, column["data"], column["offsets"], 0x7654321, 6364136223846793005)
+    null = column["null"]
+    return xp.where(null, u(0x5555555555555555), h1), xp.where(null, u(0xAAAAAAAAAAAAAAAA), h2)
+
+
+def rows_equal_to_representative(xp, column, members, representative):
+    """True per member row when its key equals its group representative's key, compared on the real values/bytes."""
+    null = column["null"]
+    same_null = null[members] == null[representative]
+    if column["kind"] == "int":
+        return same_null & (null[members] | (column["values"][members] == column["values"][representative]))
+    data, offsets = column["data"], column["offsets"]
+    lengths = offsets[1:] - offsets[:-1]
+    same_length = lengths[members] == lengths[representative]
+    equal = same_null & (null[members] | same_length)
+    candidates = xp.nonzero(equal & (lengths[members] > 0) & ~null[members])[0]
+    if int(candidates.shape[0]):
+        span = lengths[members][candidates]
+        owner = xp.repeat(xp.arange(int(candidates.shape[0]), dtype="int64"), span)
+        offset = xp.arange(int(owner.shape[0]), dtype="int64") - xp.repeat(xp.cumsum(span) - span, span)
+        left = data[offsets[members][candidates][owner] + offset]
+        right = data[offsets[representative][candidates][owner] + offset]
+        wrong = xp.bincount(owner[left != right], minlength=int(candidates.shape[0]))
+        equal[candidates] = equal[candidates] & (wrong == 0)
+    return equal
+
+
+def dedupe_first_mask(xp, columns, rows):
+    """Keep-mask of the FIRST row of every distinct key (null equals null), exact: hash groups are verified byte for byte
+    and a collision raises instead of returning a wrong answer."""
+    if rows == 0:
+        return xp.zeros(0, dtype="bool")
+    h1 = xp.zeros(rows, dtype="uint64")
+    h2 = xp.zeros(rows, dtype="uint64")
+    u = xp.uint64
+    for column in columns:
+        a, b = column_hashes(xp, column, rows)
+        h1 = mix64(xp, h1 * u(0x100000001B3) + a)
+        h2 = mix64(xp, h2 * u(0xC2B2AE3D27D4EB4F) + b)
+    index = xp.arange(rows, dtype="int64")
+    order = xp.lexsort(xp.stack([index, h2, h1]))  # primary h1, then h2, then row position
+    sorted1, sorted2 = h1[order], h2[order]
+    starts = xp.ones(rows, dtype="bool")
+    starts[1:] = (sorted1[1:] != sorted1[:-1]) | (sorted2[1:] != sorted2[:-1])
+    group = xp.cumsum(starts) - 1
+    firsts = order[xp.nonzero(starts)[0]]  # smallest row position of every hash group
+    representative = firsts[group]
+    for column in columns:
+        if not bool(rows_equal_to_representative(xp, column, order, representative).all()):
+            raise WorkerError("HASH_COLLISION", "two different keys shared a 128-bit hash; no result was produced")
+    keep = xp.zeros(rows, dtype="bool")
+    keep[firsts] = True
+    return keep
+
+
+def arrow_key_columns(table, names):
+    """PyArrow columns -> the {"kind", ...} host arrays above. Floats and nested types are refused (not validated)."""
+    import numpy as np
+    import pyarrow as pa
+
+    columns, total_bytes = [], 0
+    for name in names:
+        array = table[name].combine_chunks()
+        kind = array.type
+        null = np.asarray(array.is_null().to_numpy(zero_copy_only=False), dtype=bool)
+        if pa.types.is_null(kind):  # a column that is entirely null: every row equals every other row
+            columns.append({"kind": "int", "values": np.zeros(len(array), dtype="int64"), "null": np.ones(len(array), dtype=bool)})
+        elif pa.types.is_boolean(kind):
+            values = np.asarray(array.fill_null(False).cast(pa.int64()).to_numpy(zero_copy_only=False), dtype="int64")
+            columns.append({"kind": "int", "values": values, "null": null})
+        elif pa.types.is_date32(kind):
+            values = np.asarray(array.cast(pa.int32()).fill_null(0).cast(pa.int64()).to_numpy(zero_copy_only=False), dtype="int64")
+            columns.append({"kind": "int", "values": values, "null": null})
+        elif pa.types.is_integer(kind):
+            filled = np.asarray(array.fill_null(0).to_numpy(zero_copy_only=False))
+            columns.append({"kind": "int", "values": filled.astype("uint64").view("int64") if filled.dtype == np.uint64 else filled.astype("int64"),
+                            "null": null})
+        elif pa.types.is_string(kind) or pa.types.is_large_string(kind):
+            large = array.cast(pa.large_string())
+            buffers = large.buffers()
+            offsets = np.frombuffer(buffers[1], dtype="int64")[large.offset: large.offset + len(large) + 1].copy()
+            data = np.frombuffer(buffers[2], dtype="uint8")[int(offsets[0]): int(offsets[-1])] if buffers[2] is not None else np.zeros(0, "uint8")
+            offsets = offsets - offsets[0]
+            total_bytes += int(data.shape[0])
+            if total_bytes > MAX_DEDUPE_BYTES:
+                raise WorkerError("UNSUPPORTED_OPERATION", f"key text is larger than {MAX_DEDUPE_BYTES} bytes")
+            columns.append({"kind": "string", "data": np.asarray(data, dtype="uint8"), "offsets": offsets, "null": null})
+        else:
+            raise WorkerError("UNSUPPORTED_OPERATION", f"dedupe_exact_cupy does not support the dtype of {name!r} ({kind})")
+    return columns
+
+
+def op_dedupe_exact_cupy(workdir, request, cupy, cudf):
+    params = request["params"]
+    names = params["columns"]
+    if not names:
+        raise WorkerError("UNSUPPORTED_OPERATION", "dedupe_exact_cupy needs explicit columns")
+    table = load_arrow(workdir, request)
+    if not 0 < table.num_rows <= MAX_DEDUPE_ROWS:
+        raise WorkerError("UNSUPPORTED_OPERATION", f"rows must be 1..{MAX_DEDUPE_ROWS}")
+    host = arrow_key_columns(table, names)
+    device_columns = []
+    for item in host:
+        device_columns.append({key: (cupy.asarray(value) if key != "kind" else value) for key, value in item.items()})
+    keep = dedupe_first_mask(cupy, device_columns, table.num_rows)
+    cupy.cuda.runtime.deviceSynchronize()
+    mask = cupy.asnumpy(keep)
+    return {"output": write_arrow(workdir, request, {"keep": mask}), "result": {"kept": int(mask.sum())}}
+
+
+def smoke(component, cupy, cudf):
+    """One tiny synchronized operation per component; returns the description or raises."""
+    if component == "cupy":
+        if int(cupy.arange(10).sum()) != 45:
+            raise WorkerError("OPERATION_ERROR", "CuPy smoke sum was wrong")
+        return "cupy.arange(10).sum() == 45"
+    if component == "cudf":
+        if int(cudf.Series([1, 2, 3]).sum()) != 6:
+            raise WorkerError("OPERATION_ERROR", "cuDF smoke sum was wrong")
+        return "cudf.Series.sum == 6"
+    if component == "cuvs":
         try:
             from cuvs.neighbors import brute_force
         except ImportError as error:
@@ -156,7 +344,32 @@ def op_probe(workdir, request, cupy, cudf):
         cupy.cuda.runtime.deviceSynchronize()
         if cupy.asarray(neighbors).ravel().tolist() != [0, 1, 2, 3]:
             raise WorkerError("OPERATION_ERROR", "cuVS smoke search returned the wrong neighbors")
-        outcome["cuvs_smoke"] = "brute_force.search self-neighbors == [0,1,2,3]"
+        return "brute_force.search self-neighbors == [0,1,2,3]"
+    raise WorkerError("UNSUPPORTED_OPERATION", f"unknown component {component!r}")
+
+
+def op_probe(workdir, request, cupy, cudf):
+    """``components`` must all pass (default: cupy). ``detect`` components are tried and reported, never fatal."""
+    params = request.get("params") or {}
+    required = list(params.get("components") or ["cupy"])
+    outcome = {"operations": list(OPERATIONS), "components": required, "smoke": {}}
+    for component in required:
+        outcome["smoke"][component] = smoke(component, cupy, cudf)
+    available = {c: True for c in required}
+    for component in params.get("detect") or []:
+        if component in available:
+            continue
+        try:
+            if component == "cudf" and cudf is None:
+                import cudf as loaded  # noqa: F401
+                cudf = loaded
+            outcome["smoke"][component] = smoke(component, cupy, cudf)
+            available[component] = True
+        except Exception as error:  # absence is information, not an error
+            available[component] = False
+            outcome.setdefault("unavailable", {})[component] = f"{type(error).__name__}"[:60]
+    outcome["available"] = available
+    cupy.cuda.runtime.deviceSynchronize()
     return {"result": outcome}
 
 
@@ -244,9 +457,9 @@ def op_jaccard_pairs(workdir, request, cupy, cudf):
     rows, numerator, denominator = int(params["rows"]), int(params["threshold_num"]), int(params["threshold_den"])
     if not 0 < rows <= MAX_JACCARD_ROWS or not 0 < numerator <= denominator:
         raise WorkerError("UNSUPPORTED_OPERATION", f"rows must be 1..{MAX_JACCARD_ROWS} and 0 < threshold <= 1")
-    frame = load(workdir, request, cudf)
-    row = frame["row"].astype("int32").to_cupy()
-    codes = cupy.unique(frame["h"].to_cupy(), return_inverse=True)[1].astype("int32")
+    frame = load_arrow(workdir, request)
+    row = cupy.asarray(frame["row"].to_numpy().astype("int32"))
+    codes = cupy.unique(cupy.asarray(frame["h"].to_numpy()), return_inverse=True)[1].astype("int32")
     matrix = sparse.csr_matrix((cupy.ones(len(row), dtype="int32"), (row, codes)), shape=(rows, int(codes.max()) + 1))
     matrix.sum_duplicates()
     matrix.data[:] = 1  # sets, not bags
@@ -259,9 +472,9 @@ def op_jaccard_pairs(workdir, request, cupy, cudf):
     order = cupy.lexsort(cupy.stack([j, i]))
     if int(len(i)) > MAX_PAIRS:
         raise WorkerError("TOO_MANY_PAIRS", f"more than {MAX_PAIRS} pairs; raise the threshold")
-    result = cudf.DataFrame({"i": i[order], "j": j[order], "shared": shared[order], "union": union[order]})
     cupy.cuda.runtime.deviceSynchronize()
-    return {"output": write_table(workdir, request, result), "result": {"pairs": int(len(result))}}
+    columns = {"i": cupy.asnumpy(i[order]), "j": cupy.asnumpy(j[order]), "shared": cupy.asnumpy(shared[order]), "union": cupy.asnumpy(union[order])}
+    return {"output": write_arrow(workdir, request, columns), "result": {"pairs": int(len(columns["i"]))}}
 
 
 def op_cuvs_search(workdir, request, cupy, cudf):
@@ -273,21 +486,23 @@ def op_cuvs_search(workdir, request, cupy, cudf):
     k, metric, dimensions = int(params["k"]), params["metric"], int(params["dimensions"])
     if metric not in ("sqeuclidean", "inner_product") or not 0 < k <= MAX_K or not 0 < dimensions <= MAX_DIMENSIONS:
         raise WorkerError("UNSUPPORTED_OPERATION", "metric, k or dimensions outside the allowlist")
-    base_frame, query_frame = load(workdir, request, cudf), load(workdir, request, cudf, "input2")
-    if len(base_frame) > MAX_VECTORS or k > len(base_frame):
+    import numpy as np
+
+    base_frame, query_frame = load_arrow(workdir, request), load_arrow(workdir, request, "input2")
+    if base_frame.num_rows > MAX_VECTORS or k > base_frame.num_rows:
         raise WorkerError("UNSUPPORTED_OPERATION", "too many vectors or k larger than the base set")
     columns = [f"v{n}" for n in range(dimensions)]
-    base = base_frame[columns].astype("float32").to_cupy()
-    queries = query_frame[columns].astype("float32").to_cupy()
+    base = cupy.asarray(np.stack([base_frame[c].to_numpy() for c in columns], axis=1).astype("float32"))
+    queries = cupy.asarray(np.stack([query_frame[c].to_numpy() for c in columns], axis=1).astype("float32"))
     index = brute_force.build(base, metric=metric)
     distances, neighbors = brute_force.search(index, queries, k)
     distances, neighbors = cupy.asarray(distances), cupy.asarray(neighbors)
     cupy.cuda.runtime.deviceSynchronize()
     count = int(queries.shape[0])
-    result = cudf.DataFrame({"q": cupy.repeat(cupy.arange(count, dtype="int64"), k),
-                             "rank": cupy.tile(cupy.arange(k, dtype="int64"), count),
-                             "neighbor": neighbors.astype("int64").ravel(), "distance": distances.astype("float64").ravel()})
-    return {"output": write_table(workdir, request, result), "result": {"queries": count, "k": k}}
+    result = {"q": cupy.asnumpy(cupy.repeat(cupy.arange(count, dtype="int64"), k)),
+              "rank": cupy.asnumpy(cupy.tile(cupy.arange(k, dtype="int64"), count)),
+              "neighbor": cupy.asnumpy(neighbors.astype("int64").ravel()), "distance": cupy.asnumpy(distances.astype("float64").ravel())}
+    return {"output": write_arrow(workdir, request, result), "result": {"queries": count, "k": k}}
 
 
 def op_diag_cudf_polars(workdir, request, cupy, cudf):
@@ -354,7 +569,7 @@ def op_diag_cugraph_pagerank(workdir, request, cupy, cudf):
                        "semantics": "directed, unweighted, explicit edge list (src,dst)"}}
 
 
-HANDLERS = {"probe": op_probe, "filter": op_filter, "dedupe_exact": op_dedupe_exact, "profile": op_profile,
+HANDLERS = {"probe": op_probe, "filter": op_filter, "dedupe_exact": op_dedupe_exact, "dedupe_exact_cupy": op_dedupe_exact_cupy, "profile": op_profile,
             "aggregate": op_aggregate, "jaccard_pairs": op_jaccard_pairs, "cuvs_search": op_cuvs_search,
             "diag_cudf_polars": op_diag_cudf_polars, "diag_dask_cudf": op_diag_dask_cudf, "diag_rmm": op_diag_rmm,
             "diag_cuml_kmeans": op_diag_cuml_kmeans, "diag_cugraph_pagerank": op_diag_cugraph_pagerank}
@@ -367,9 +582,13 @@ def handle(request: dict, workdir: Path) -> dict:
     if operation not in OPERATIONS:
         raise WorkerError("UNSUPPORTED_OPERATION", f"operation {operation!r} is not allowlisted")
     started = time.perf_counter()
+    components = (request.get("params") or {}).get("components") or []
     try:
         import cupy
-        import cudf
+
+        cudf = None
+        if operation in CUDF_OPERATIONS or (operation == "probe" and "cudf" in components):
+            import cudf
     except ImportError as error:
         raise WorkerError(classify(error), f"{type(error).__name__}: {error}") from None
     try:

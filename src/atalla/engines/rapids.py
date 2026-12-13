@@ -1,8 +1,10 @@
-"""Parent-side client of the isolated RAPIDS worker (see ``rapids_worker.py``).
+"""Parent-side client of the RAPIDS worker process (see ``rapids_worker.py``).
 
-The RAPIDS interpreter is named explicitly by ``ATALLA_RAPIDS_PYTHON`` (an absolute path to a Python that
-has RAPIDS installed, for example the first-cell venv of the molab notebooks). Nothing is imported into
-this process. CPU-only mode never starts a worker. A response is trusted only after its protocol, request
+The interpreter is named explicitly by ``ATALLA_RAPIDS_PYTHON``: an absolute path to a Python that has the GPU
+libraries (a separate environment, for example the first-cell venv of notebook 09) or the word ``current``,
+the interpreter this process runs in (the molab-native design: GPU wheels were added to the notebook's own
+environment by pip). Either way the work runs in a fresh worker PROCESS and nothing GPU-related is imported
+into this one. CPU-only mode never starts a worker. A response is trusted only after its protocol, request
 id, operation, input hash, backend, synchronization flag and output hash all check out.
 """
 
@@ -11,6 +13,7 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -23,7 +26,9 @@ from ..transforms.tabular import ROW_ID
 PROTOCOL = "atalla.rapids-worker/1"
 WORKER_PATH = Path(__file__).with_name("rapids_worker.py")
 SUPPORTED = {"filter", "dedupe_exact", "profile", "aggregate"}  # executor operations (pipeline steps)
-OPERATIONS = SUPPORTED | {"jaccard_pairs", "cuvs_search", "diag_cudf_polars", "diag_dask_cudf", "diag_rmm",
+# What each executor step needs inside the worker. dedupe_exact also has a CuPy-only path (backend cupy-gpu).
+NEEDS = {"filter": ("cudf",), "dedupe_exact": ("cudf", "cupy"), "profile": ("cudf",), "aggregate": ("cudf",)}
+OPERATIONS = SUPPORTED | {"dedupe_exact_cupy", "jaccard_pairs", "cuvs_search", "probe", "diag_cudf_polars", "diag_dask_cudf", "diag_rmm",
                           "diag_cuml_kmeans", "diag_cugraph_pagerank"}  # worker API (SDK functions, not pipeline steps)
 SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES")
 GPU_DEDUPE_DTYPES = (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
@@ -35,9 +40,9 @@ def backend_for(operation: str) -> str:
     """Expected backend label per operation (kept identical in rapids_worker.py)."""
     if operation == "cuvs_search":
         return "cuvs-gpu"
-    if operation == "jaccard_pairs":
+    if operation in ("jaccard_pairs", "dedupe_exact_cupy"):
         return "cupy-gpu"
-    return "rapids-diagnostic-gpu" if operation.startswith("diag_") else "cudf-gpu"
+    return "rapids-diagnostic-gpu" if operation.startswith("diag_") or operation == "probe" else "cudf-gpu"
 
 
 def worker_sha256(path: Path | str | None = None) -> str:
@@ -45,9 +50,12 @@ def worker_sha256(path: Path | str | None = None) -> str:
 
 
 def configured_python() -> Path | None:
+    """The worker interpreter: an absolute path, or ``current`` (this interpreter). Anything else is refused."""
     raw = os.environ.get("ATALLA_RAPIDS_PYTHON")
     if not raw:
         return None
+    if raw == "current":
+        return Path(sys.executable) if sys.executable else None
     path = Path(raw)
     return path if path.is_absolute() else None
 
@@ -59,13 +67,14 @@ class RapidsWorker:
         self.python = Path(python) if python else configured_python()
         self.timeout, self.worker_path = float(timeout), Path(worker_path or WORKER_PATH)
         self.runs: list[dict] = []  # sanitized record of every request, for evidence
+        self.capabilities: dict | None = None  # set by probe(): {"cupy": True, "cudf": False, ...}
 
     # --- availability -------------------------------------------------------------------------------
     def check_usable(self) -> None:
         if cpu_only():
             raise EngineUnavailableError("CPU-only mode is set; the RAPIDS worker is never started")
         if self.python is None or not self.python.is_absolute():
-            raise EngineUnavailableError("ATALLA_RAPIDS_PYTHON is not set to an absolute interpreter path")
+            raise EngineUnavailableError("ATALLA_RAPIDS_PYTHON is not set to 'current' or an absolute interpreter path")
         if not self.python.is_file():
             raise EngineUnavailableError("the configured RAPIDS interpreter does not exist")
 
@@ -78,7 +87,7 @@ class RapidsWorker:
         """Send one request. ``output`` is None, "mask" (one boolean per input row) or "table" (result.parquet).
 
         Returns the validated response; raises ExecutionError/EngineUnavailableError."""
-        if output is None and op in {"filter", "dedupe_exact"}:
+        if output is None and op in {"filter", "dedupe_exact", "dedupe_exact_cupy"}:
             output = "mask"
         self.check_usable()
         request_id = secrets.token_hex(8)
@@ -100,7 +109,8 @@ class RapidsWorker:
                 body["output"] = {"path": "mask.parquet" if output == "mask" else "result.parquet"}
             (workdir / "request.json").write_text(json.dumps(body))
             record = {"request_id": request_id, "op": op, "worker_sha256": worker_sha256(self.worker_path),
-                      "input_sha256": input_sha, "status": "not_run", "error_code": None}
+                      "input_sha256": input_sha, "status": "not_run", "error_code": None,
+                      "same_interpreter": Path(self.python).resolve() == Path(sys.executable).resolve() if sys.executable else None}
             self.runs.append(record)
             try:
                 done = subprocess.run(
@@ -197,19 +207,40 @@ class RapidsWorker:
         return table
 
     # --- capability probe ----------------------------------------------------------------------------
-    def probe(self, components: tuple[str, ...] = ()) -> dict:
-        return self.request("probe", {"components": list(components)} if components else None)
+    def probe(self, components: tuple[str, ...] = ("cupy",), detect: tuple[str, ...] = ("cudf", "cuvs")) -> dict:
+        """Smoke-test ``components`` (all must pass) and detect ``detect`` (reported, never fatal)."""
+        response = self.request("probe", {"components": list(components), "detect": list(detect)})
+        self.capabilities = dict(response.get("result", {}).get("available") or {})
+        return response
 
 
 def _evidence(worker: RapidsWorker, response: dict) -> dict:
     record = worker.runs[-1]
-    return {"rapids": {key: record.get(key) for key in ("request_id", "worker_sha256", "input_sha256")} | {"backend": response.get("backend")}
+    return {"rapids": {key: record.get(key) for key in ("request_id", "worker_sha256", "input_sha256", "same_interpreter")}
+            | {"backend": response.get("backend")}
             | {"device": response["device"], "versions": response["versions"], "seconds": response.get("seconds"),
                "synchronized": True}}
 
 
-def dedupe_exact(frame: pl.DataFrame, columns, worker: RapidsWorker):
-    """First occurrence per key on the GPU. Float keys are refused (NaN / -0.0 equality is not validated)."""
+def supports(op: str, worker: RapidsWorker) -> tuple[bool, str | None]:
+    """Can this worker run the executor step ``op``? Needs a successful probe(); says why not."""
+    caps = worker.capabilities
+    if caps is None:
+        return False, "the worker has not been probed"
+    if not caps.get("cupy"):
+        return False, "CuPy is not usable in the worker environment"
+    if op == "dedupe_exact":
+        return True, None  # cuDF when installed, otherwise the CuPy-only implementation
+    needs = [c for c in NEEDS.get(op, ()) if c != "cupy"]
+    missing = [c for c in needs if not caps.get(c)]
+    return (not missing), (f"{op} needs {', '.join(missing)}, which is not installed in the worker environment" if missing else None)
+
+
+def dedupe_exact(frame: pl.DataFrame, columns, worker: RapidsWorker, engine: str = "auto"):
+    """First occurrence per key on the GPU. Float keys are refused (NaN / -0.0 equality is not validated).
+
+    ``engine``: "cudf", "cupy" (no cuDF needed; the backend label of the evidence is then cupy-gpu) or "auto" (cuDF when
+    the probe found it, otherwise CuPy)."""
     subset = columns or [c for c in frame.columns if c != ROW_ID]
     missing = [c for c in subset if c not in frame.columns]
     if missing:
@@ -219,7 +250,10 @@ def dedupe_exact(frame: pl.DataFrame, columns, worker: RapidsWorker):
         raise EngineUnavailableError(
             f"GPU dedupe_exact does not support the dtype of {bad} (float, nested and temporal-with-time "
             f"equality is not validated on the GPU)")
-    response = worker.request("dedupe_exact", {"columns": list(subset)}, frame.select(subset))
+    if engine not in ("auto", "cudf", "cupy"):
+        raise ExecutionError(f"unknown dedupe engine {engine!r}")
+    use_cupy = engine == "cupy" or (engine == "auto" and worker.capabilities is not None and not worker.capabilities.get("cudf"))
+    response = worker.request("dedupe_exact_cupy" if use_cupy else "dedupe_exact", {"columns": list(subset)}, frame.select(subset))
     keep = response["mask"]
     return (frame.filter(keep), frame.filter(~keep)), _evidence(worker, response)
 

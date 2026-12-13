@@ -34,6 +34,8 @@ response = {{"protocol": "atalla.rapids-worker/1", "worker_version": "fake", "re
 def table(df):
     df.write_parquet(workdir / "result.parquet")
     response["output"] = {{"path": "result.parquet", "sha256": hashlib.sha256((workdir / "result.parquet").read_bytes()).hexdigest(), "rows": df.height}}
+if op == "probe":
+    response["result"] = {{"available": {{"cupy": True, "cudf": True, "cuvs": MODE == "with_cuvs"}}}}
 if "input" in request:
     response["input_sha256"] = request["input"]["sha256"]
     frame = pl.read_parquet(workdir / request["input"]["path"])
