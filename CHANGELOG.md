@@ -2,6 +2,17 @@
 
 ## 0.1.0a5 (unreleased)
 
+Added (read-only dependency compatibility engine; CPU-only, nothing here installs anything or proves GPU compatibility)
+- `atalla env snapshot|diff|plan|verify|validate-evidence|profiles|report|doctor`, backed by `atalla.compatibility`: strict `pip list`
+  parser (rejects malformed rows, bad versions, duplicates), live inventory (importlib.metadata, sanitised, fingerprinted), a plan verifier for
+  `pip install --dry-run --report` output that rebuilds the whole requirement graph with markers and extras to a fixed point, refuses any
+  change/replacement of a baseline distribution, non-wheel/unhashed/untrusted/yanked artifacts, and never treats unknown metadata as proof
+  (status `UNVERIFIED`). Exit codes: 0 accept, 3 blocked/unverified, 2 invalid input.
+- Profiles (`cpu`, `molab-native-cupy`, `molab-native-cuvs`, `full-rapids` (blocked), `native-sm120-experimental`) with channels; `stable` stays
+  null until real GPU evidence exists. Evidence validator rejects stale, mixed-identity, CPU-backed or fake GPU claims.
+- Metrics A/B/C with denominators and Wilson intervals; 28 frozen planner scenarios.
+- New dependency: `packaging>=24` (already in molab's environment).
+
 Changed (RAPIDS worker, still experimental; no real GPU run of any of this exists)
 - The worker runs in the notebook's OWN environment: `ATALLA_RAPIDS_PYTHON=current` names the interpreter that runs the SDK (an absolute
   path to another Python still works, for example the isolated venv of notebook 09). It is still a fresh worker process (`python -I`),

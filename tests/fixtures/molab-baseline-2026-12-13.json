@@ -1,0 +1,2336 @@
+{
+ "captured": "2026-12-13T00:00:00Z",
+ "distributions": [
+  {
+   "name": "abnf",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.2.0"
+  },
+  {
+   "name": "absl-py",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.5.1"
+  },
+  {
+   "name": "agent-plugins",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.2.4"
+  },
+  {
+   "name": "aiohappyeyeballs",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.7.1"
+  },
+  {
+   "name": "aiohttp",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.14.5"
+  },
+  {
+   "name": "aiohttp-retry",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.9.1"
+  },
+  {
+   "name": "aiosignal",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.4.0"
+  },
+  {
+   "name": "altair",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.3.0"
+  },
+  {
+   "name": "annotated-doc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.0.5"
+  },
+  {
+   "name": "annotated-types",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.8.0"
+  },
+  {
+   "name": "anthropic",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.15.0"
+  },
+  {
+   "name": "anyio",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.15.1"
+  },
+  {
+   "name": "anywidget",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.0"
+  },
+  {
+   "name": "apache-tvm-ffi",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.14.post1"
+  },
+  {
+   "name": "array-record",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.8.5"
+  },
+  {
+   "name": "arro3-core",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.9.1"
+  },
+  {
+   "name": "arviz",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.0"
+  },
+  {
+   "name": "arviz-base",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.1"
+  },
+  {
+   "name": "arviz-plots",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.2"
+  },
+  {
+   "name": "arviz-stats",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.3"
+  },
+  {
+   "name": "asttokens",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.2"
+  },
+  {
+   "name": "astunparse",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.6.3"
+  },
+  {
+   "name": "attrs",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "26.1.0"
+  },
+  {
+   "name": "bcrypt",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.0.0"
+  },
+  {
+   "name": "beautifulsoup4",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.15.0"
+  },
+  {
+   "name": "black",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "26.10.1"
+  },
+  {
+   "name": "bleach",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.4.0"
+  },
+  {
+   "name": "blis",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.3"
+  },
+  {
+   "name": "bokeh",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.10.1"
+  },
+  {
+   "name": "build",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.6.1"
+  },
+  {
+   "name": "cachetools",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.2.6"
+  },
+  {
+   "name": "catalogue",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.10"
+  },
+  {
+   "name": "cattrs",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "26.2.1"
+  },
+  {
+   "name": "certifi",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.7.22"
+  },
+  {
+   "name": "cffi",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.1.1"
+  },
+  {
+   "name": "chardet",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "7.6.0"
+  },
+  {
+   "name": "charset-normalizer",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.5.2"
+  },
+  {
+   "name": "chromadb",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.9"
+  },
+  {
+   "name": "cint",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.0.0"
+  },
+  {
+   "name": "clarabel",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.1"
+  },
+  {
+   "name": "click",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "8.5.0"
+  },
+  {
+   "name": "cloudpathlib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.26.0"
+  },
+  {
+   "name": "cloudpickle",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.1.2"
+  },
+  {
+   "name": "comm",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.2.3"
+  },
+  {
+   "name": "confection",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.3"
+  },
+  {
+   "name": "contourpy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.4.0"
+  },
+  {
+   "name": "cryptography",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "50.0.2"
+  },
+  {
+   "name": "cuda-bindings",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.4.4"
+  },
+  {
+   "name": "cuda-core",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.2.2"
+  },
+  {
+   "name": "cuda-pathfinder",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.8.3"
+  },
+  {
+   "name": "cuda-python",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.4.4"
+  },
+  {
+   "name": "cuda-toolkit",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.0.2"
+  },
+  {
+   "name": "curl-cffi",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.16.3"
+  },
+  {
+   "name": "cvxpy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.9.3"
+  },
+  {
+   "name": "cwsandbox",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.19.1"
+  },
+  {
+   "name": "cycler",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.12.1"
+  },
+  {
+   "name": "cymem",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.13"
+  },
+  {
+   "name": "datasets",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.1.0"
+  },
+  {
+   "name": "ddgs",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "9.16.0"
+  },
+  {
+   "name": "defusedxml",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.7.1"
+  },
+  {
+   "name": "deprecation",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.1.0"
+  },
+  {
+   "name": "dill",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.4.1"
+  },
+  {
+   "name": "diskcache-weave",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.6.3.post1"
+  },
+  {
+   "name": "distro",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.9.0"
+  },
+  {
+   "name": "dm-tree",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.10"
+  },
+  {
+   "name": "docstring-parser",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.18.0"
+  },
+  {
+   "name": "docstring-to-markdown",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.17"
+  },
+  {
+   "name": "docutils",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.23"
+  },
+  {
+   "name": "duckdb",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.6"
+  },
+  {
+   "name": "durationpy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11"
+  },
+  {
+   "name": "einops",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.8.2"
+  },
+  {
+   "name": "et-xmlfile",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.0"
+  },
+  {
+   "name": "etils",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.14.0"
+  },
+  {
+   "name": "executing",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.3.0"
+  },
+  {
+   "name": "fastjsonschema",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.22.2"
+  },
+  {
+   "name": "fastuuid",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.14.0"
+  },
+  {
+   "name": "fickling",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.12"
+  },
+  {
+   "name": "filelock",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.2.1"
+  },
+  {
+   "name": "flash-attn-4",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.0.0b15+sm120patch1"
+  },
+  {
+   "name": "flatbuffers",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "25.12.19"
+  },
+  {
+   "name": "fonttools",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.67.0"
+  },
+  {
+   "name": "formulaic",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.2.2"
+  },
+  {
+   "name": "frozenlist",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.8.0"
+  },
+  {
+   "name": "fsspec",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.7.0"
+  },
+  {
+   "name": "gast",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.7.0"
+  },
+  {
+   "name": "gdrive-fsspec",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.4.2.dev97+gb9d22694a"
+  },
+  {
+   "name": "genai-prices",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.13"
+  },
+  {
+   "name": "geopandas",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.2.0"
+  },
+  {
+   "name": "google-api-core",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.42.0"
+  },
+  {
+   "name": "google-api-python-client",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.201.0"
+  },
+  {
+   "name": "google-auth",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.62.0"
+  },
+  {
+   "name": "google-auth-httplib2",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.4.4"
+  },
+  {
+   "name": "google-auth-oauthlib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.0"
+  },
+  {
+   "name": "google-genai",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.31.0"
+  },
+  {
+   "name": "google-pasta",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.2.0"
+  },
+  {
+   "name": "googleapis-common-protos",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.75.5"
+  },
+  {
+   "name": "gql",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.4.0"
+  },
+  {
+   "name": "graphql-core",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.3.0"
+  },
+  {
+   "name": "graphviz",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.21"
+  },
+  {
+   "name": "greenlet",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.5.6"
+  },
+  {
+   "name": "griffelib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.3.2"
+  },
+  {
+   "name": "grpcio",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.84.0"
+  },
+  {
+   "name": "h11",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.16.0"
+  },
+  {
+   "name": "h5py",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.14.0"
+  },
+  {
+   "name": "hf-xet",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.7.0"
+  },
+  {
+   "name": "highspy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.15.1"
+  },
+  {
+   "name": "httpcore",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.0.9"
+  },
+  {
+   "name": "httpcore2",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.13.1"
+  },
+  {
+   "name": "httplib2",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.32.0"
+  },
+  {
+   "name": "httptools",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.9.0"
+  },
+  {
+   "name": "httpx",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.28.1"
+  },
+  {
+   "name": "httpx2",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.13.1"
+  },
+  {
+   "name": "huggingface-hub",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.2.0"
+  },
+  {
+   "name": "idna",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.20"
+  },
+  {
+   "name": "imageio",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.38.1"
+  },
+  {
+   "name": "immutabledict",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.3.1"
+  },
+  {
+   "name": "importlib-metadata",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "9.0.1"
+  },
+  {
+   "name": "importlib-resources",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "7.1.0"
+  },
+  {
+   "name": "iniconfig",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.3.1"
+  },
+  {
+   "name": "interface-meta",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.1"
+  },
+  {
+   "name": "intervaltree",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.2.1"
+  },
+  {
+   "name": "ipython",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "9.17.1"
+  },
+  {
+   "name": "ipython-pygments-lexers",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.1.1"
+  },
+  {
+   "name": "ipywidgets",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "8.1.9"
+  },
+  {
+   "name": "itsdangerous",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.2.0"
+  },
+  {
+   "name": "jax",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.2"
+  },
+  {
+   "name": "jax-cuda13-pjrt",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.2"
+  },
+  {
+   "name": "jax-cuda13-plugin",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.2"
+  },
+  {
+   "name": "jaxlib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.2"
+  },
+  {
+   "name": "jedi",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.20.1"
+  },
+  {
+   "name": "jinja2",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.1.6"
+  },
+  {
+   "name": "jiter",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.17.0"
+  },
+  {
+   "name": "joblib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.6.0"
+  },
+  {
+   "name": "jsonschema",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.26.0"
+  },
+  {
+   "name": "jsonschema-specifications",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2025.9.1"
+  },
+  {
+   "name": "jupyter-client",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "8.10.0"
+  },
+  {
+   "name": "jupyter-core",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.9.1"
+  },
+  {
+   "name": "jupyterlab-pygments",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.3.0"
+  },
+  {
+   "name": "jupyterlab-widgets",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.17"
+  },
+  {
+   "name": "kaitaistruct",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11"
+  },
+  {
+   "name": "keras",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.15.1"
+  },
+  {
+   "name": "kiwisolver",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.1"
+  },
+  {
+   "name": "kubernetes",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "37.0.1"
+  },
+  {
+   "name": "lance-namespace",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.13.0"
+  },
+  {
+   "name": "lance-namespace-urllib3-client",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.13.0"
+  },
+  {
+   "name": "lancedb",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.40.0"
+  },
+  {
+   "name": "lazy-loader",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.6"
+  },
+  {
+   "name": "libclang",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "18.1.1"
+  },
+  {
+   "name": "litellm",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.82.0"
+  },
+  {
+   "name": "llvmlite",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.50.0"
+  },
+  {
+   "name": "logfire-api",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.2.0"
+  },
+  {
+   "name": "loro",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.16.2"
+  },
+  {
+   "name": "lsprotocol",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2025.0.0"
+  },
+  {
+   "name": "lxml",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.1.3"
+  },
+  {
+   "name": "marimo",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.26.1"
+  },
+  {
+   "name": "marimo-lens",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.2.6"
+  },
+  {
+   "name": "markdown",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.11.1"
+  },
+  {
+   "name": "markdown-it-py",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.2.0"
+  },
+  {
+   "name": "markdownify",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.2.3"
+  },
+  {
+   "name": "markupsafe",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.4"
+  },
+  {
+   "name": "matplotlib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.11.2"
+  },
+  {
+   "name": "matplotlib-inline",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.2.2"
+  },
+  {
+   "name": "mdurl",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.2"
+  },
+  {
+   "name": "mistune",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.3.4"
+  },
+  {
+   "name": "mizani",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.14.6"
+  },
+  {
+   "name": "ml-dtypes",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.6.0"
+  },
+  {
+   "name": "mmh3",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.3.1"
+  },
+  {
+   "name": "molab-agent-guidance",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.0"
+  },
+  {
+   "name": "mpmath",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.0"
+  },
+  {
+   "name": "msgspec",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.22.0"
+  },
+  {
+   "name": "multidict",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "7.1.0"
+  },
+  {
+   "name": "multiprocess",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.70.19"
+  },
+  {
+   "name": "multitasking",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.0.13"
+  },
+  {
+   "name": "murmurhash",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.0.15"
+  },
+  {
+   "name": "mypy-extensions",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.1.0"
+  },
+  {
+   "name": "namex",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.0"
+  },
+  {
+   "name": "narwhals",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.27.1"
+  },
+  {
+   "name": "nbclient",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.0"
+  },
+  {
+   "name": "nbconvert",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "7.17.2"
+  },
+  {
+   "name": "nbformat",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.11.1"
+  },
+  {
+   "name": "nest-asyncio",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.6.0"
+  },
+  {
+   "name": "networkx",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.7"
+  },
+  {
+   "name": "nltk",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.10.3"
+  },
+  {
+   "name": "numba",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.68.0"
+  },
+  {
+   "name": "numpy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.4.6"
+  },
+  {
+   "name": "nvidia-cublas",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.1.0.3"
+  },
+  {
+   "name": "nvidia-cuda-crt",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.4.92"
+  },
+  {
+   "name": "nvidia-cuda-cupti",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.0.85"
+  },
+  {
+   "name": "nvidia-cuda-nvcc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.4.92"
+  },
+  {
+   "name": "nvidia-cuda-nvrtc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.0.88"
+  },
+  {
+   "name": "nvidia-cuda-runtime",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.0.96"
+  },
+  {
+   "name": "nvidia-cudnn-cu13",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "9.19.0.56"
+  },
+  {
+   "name": "nvidia-cufft",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "12.0.0.61"
+  },
+  {
+   "name": "nvidia-cufile",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.15.1.6"
+  },
+  {
+   "name": "nvidia-curand",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "10.4.0.35"
+  },
+  {
+   "name": "nvidia-cusolver",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "12.0.4.66"
+  },
+  {
+   "name": "nvidia-cusparse",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "12.6.3.3"
+  },
+  {
+   "name": "nvidia-cusparselt-cu13",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.8.0"
+  },
+  {
+   "name": "nvidia-cutlass-dsl",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.4.2"
+  },
+  {
+   "name": "nvidia-cutlass-dsl-libs-base",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.4.2"
+  },
+  {
+   "name": "nvidia-cutlass-dsl-libs-cu13",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.4.2"
+  },
+  {
+   "name": "nvidia-nccl-cu13",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.28.9"
+  },
+  {
+   "name": "nvidia-nvjitlink",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.0.88"
+  },
+  {
+   "name": "nvidia-nvshmem-cu13",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.4.5"
+  },
+  {
+   "name": "nvidia-nvtx",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.0.85"
+  },
+  {
+   "name": "nvidia-nvvm",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.4.92"
+  },
+  {
+   "name": "oauthlib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.0.0"
+  },
+  {
+   "name": "onnxruntime",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.31.0"
+  },
+  {
+   "name": "openai",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.35.0"
+  },
+  {
+   "name": "opencv-python",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.0.0.93"
+  },
+  {
+   "name": "openpipe-art",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.5.18"
+  },
+  {
+   "name": "openpyxl",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.1.5"
+  },
+  {
+   "name": "opentelemetry-api",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.44.0"
+  },
+  {
+   "name": "opentelemetry-exporter-otlp-proto-common",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.44.0"
+  },
+  {
+   "name": "opentelemetry-exporter-otlp-proto-grpc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.44.0"
+  },
+  {
+   "name": "opentelemetry-exporter-otlp-proto-http",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.44.0"
+  },
+  {
+   "name": "opentelemetry-proto",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.44.0"
+  },
+  {
+   "name": "opentelemetry-sdk",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.44.0"
+  },
+  {
+   "name": "opentelemetry-semantic-conventions",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.65b0"
+  },
+  {
+   "name": "opt-einsum",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.4.0"
+  },
+  {
+   "name": "optree",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.20.0"
+  },
+  {
+   "name": "orjson",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.13.0"
+  },
+  {
+   "name": "osqp",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.1.3"
+  },
+  {
+   "name": "overrides",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "7.7.0"
+  },
+  {
+   "name": "packaging",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "26.3"
+  },
+  {
+   "name": "pandas",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.6"
+  },
+  {
+   "name": "pandocfilters",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.1"
+  },
+  {
+   "name": "parso",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.8.7"
+  },
+  {
+   "name": "pathspec",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.1.1"
+  },
+  {
+   "name": "patsy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.0.3"
+  },
+  {
+   "name": "pdfminer-six",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "20260107"
+  },
+  {
+   "name": "peewee",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.5.3"
+  },
+  {
+   "name": "pexpect",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.9.0"
+  },
+  {
+   "name": "pillow",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "13.0.0"
+  },
+  {
+   "name": "pip",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "25.3"
+  },
+  {
+   "name": "platformdirs",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.13.4"
+  },
+  {
+   "name": "playwright",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.64.0"
+  },
+  {
+   "name": "plotly",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "7.1.0"
+  },
+  {
+   "name": "plotnine",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.15.8"
+  },
+  {
+   "name": "pluggy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.7.0"
+  },
+  {
+   "name": "polars",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.0"
+  },
+  {
+   "name": "polars-runtime-32",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.0"
+  },
+  {
+   "name": "polyfile-weave",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.5.9"
+  },
+  {
+   "name": "preshed",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.13"
+  },
+  {
+   "name": "primp",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.1"
+  },
+  {
+   "name": "promise",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.3"
+  },
+  {
+   "name": "prompt-toolkit",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.53"
+  },
+  {
+   "name": "propcache",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.5.4"
+  },
+  {
+   "name": "proto-plus",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.29.0"
+  },
+  {
+   "name": "protobuf",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.33.6"
+  },
+  {
+   "name": "psutil",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "7.2.2"
+  },
+  {
+   "name": "psygnal",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.16.1"
+  },
+  {
+   "name": "ptyprocess",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.7.0"
+  },
+  {
+   "name": "pure-eval",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.2.4"
+  },
+  {
+   "name": "py4j",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.10.9.9"
+  },
+  {
+   "name": "pyarrow",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "26.0.0"
+  },
+  {
+   "name": "pyasn1",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.6.4"
+  },
+  {
+   "name": "pyasn1-modules",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.4.2"
+  },
+  {
+   "name": "pybase64",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.1"
+  },
+  {
+   "name": "pycparser",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.11"
+  },
+  {
+   "name": "pydantic",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.14.1"
+  },
+  {
+   "name": "pydantic-ai-slim",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.66.0"
+  },
+  {
+   "name": "pydantic-core",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.50.1"
+  },
+  {
+   "name": "pydantic-graph",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.66.0"
+  },
+  {
+   "name": "pydantic-settings",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.16.0"
+  },
+  {
+   "name": "pydata-google-auth",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.9.1"
+  },
+  {
+   "name": "pyee",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "14.0.0"
+  },
+  {
+   "name": "pygments",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.21.0"
+  },
+  {
+   "name": "pymc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.3.2"
+  },
+  {
+   "name": "pymde",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.3.0"
+  },
+  {
+   "name": "pymdown-extensions",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "11.0.2"
+  },
+  {
+   "name": "pynndescent",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.6.0"
+  },
+  {
+   "name": "pyogrio",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.13.0"
+  },
+  {
+   "name": "pyparsing",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.3.3"
+  },
+  {
+   "name": "pypika",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.51.1"
+  },
+  {
+   "name": "pyproj",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.8.0"
+  },
+  {
+   "name": "pyproject-hooks",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.3"
+  },
+  {
+   "name": "pyspark",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.2.0"
+  },
+  {
+   "name": "pytensor",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.3.4"
+  },
+  {
+   "name": "pytest",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "9.1.1"
+  },
+  {
+   "name": "python-dateutil",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.9.0.post0"
+  },
+  {
+   "name": "python-dotenv",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.2.4"
+  },
+  {
+   "name": "python-lsp-jsonrpc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.1.2"
+  },
+  {
+   "name": "python-lsp-ruff",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.3.4"
+  },
+  {
+   "name": "python-lsp-server",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.15.0"
+  },
+  {
+   "name": "python-multipart",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.0.32"
+  },
+  {
+   "name": "pytokens",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.4.1"
+  },
+  {
+   "name": "pytz",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.5"
+  },
+  {
+   "name": "pyyaml",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.0.3"
+  },
+  {
+   "name": "pyzmq",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "27.2.0"
+  },
+  {
+   "name": "qdldl",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.9.post1"
+  },
+  {
+   "name": "quack-kernels",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.4.1"
+  },
+  {
+   "name": "referencing",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.37.0"
+  },
+  {
+   "name": "regex",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.9.29"
+  },
+  {
+   "name": "requests",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.34.2"
+  },
+  {
+   "name": "requests-oauthlib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.0"
+  },
+  {
+   "name": "rich",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "15.0.0"
+  },
+  {
+   "name": "rpds-py",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.9.1"
+  },
+  {
+   "name": "ruff",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.17.1"
+  },
+  {
+   "name": "safetensors",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.8.0"
+  },
+  {
+   "name": "scikit-image",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.26.0"
+  },
+  {
+   "name": "scikit-learn",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.9.1"
+  },
+  {
+   "name": "scipy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.18.1"
+  },
+  {
+   "name": "scs",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.3.1"
+  },
+  {
+   "name": "seaborn",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.13.2"
+  },
+  {
+   "name": "sentence-transformers",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.7.0"
+  },
+  {
+   "name": "sentry-sdk",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.72.0"
+  },
+  {
+   "name": "setproctitle",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.8"
+  },
+  {
+   "name": "setuptools",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "81.0.0"
+  },
+  {
+   "name": "shapely",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.2.0"
+  },
+  {
+   "name": "shellingham",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.4"
+  },
+  {
+   "name": "simple-parsing",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.9"
+  },
+  {
+   "name": "six",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.17.0"
+  },
+  {
+   "name": "smart-open",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "8.0.4"
+  },
+  {
+   "name": "sniffio",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.1"
+  },
+  {
+   "name": "sortedcontainers",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.4.0"
+  },
+  {
+   "name": "soupsieve",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.3"
+  },
+  {
+   "name": "spacy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.8.16"
+  },
+  {
+   "name": "spacy-legacy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.0.12"
+  },
+  {
+   "name": "spacy-loggers",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.0.5"
+  },
+  {
+   "name": "sparsediffpy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.6.1"
+  },
+  {
+   "name": "sqlglot",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "30.23.0"
+  },
+  {
+   "name": "sqlglotc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "30.23.0"
+  },
+  {
+   "name": "srsly",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.5.4"
+  },
+  {
+   "name": "stack-data",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.6.3"
+  },
+  {
+   "name": "starlette",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.8.0"
+  },
+  {
+   "name": "statsmodels",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.15.0"
+  },
+  {
+   "name": "sympy",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.14.0"
+  },
+  {
+   "name": "tblib",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.2.2"
+  },
+  {
+   "name": "tenacity",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "9.1.4"
+  },
+  {
+   "name": "tensorflow-cpu",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.21.0"
+  },
+  {
+   "name": "tensorflow-datasets",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.9.10"
+  },
+  {
+   "name": "tensorflow-metadata",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.21.0"
+  },
+  {
+   "name": "termcolor",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.3.0"
+  },
+  {
+   "name": "thinc",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "8.3.13"
+  },
+  {
+   "name": "threadpoolctl",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.7.0"
+  },
+  {
+   "name": "tifffile",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.10.15"
+  },
+  {
+   "name": "tiktoken",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.14.0"
+  },
+  {
+   "name": "tinycss2",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.5.1"
+  },
+  {
+   "name": "tokenizers",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.23.3"
+  },
+  {
+   "name": "toml",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.10.2"
+  },
+  {
+   "name": "tomlkit",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.15.2"
+  },
+  {
+   "name": "torch",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.11.0"
+  },
+  {
+   "name": "torch-c-dlpack-ext",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.1.5"
+  },
+  {
+   "name": "torchvision",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.26.0"
+  },
+  {
+   "name": "tornado",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.5.10"
+  },
+  {
+   "name": "tqdm",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.70.1"
+  },
+  {
+   "name": "traitlets",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.16.1"
+  },
+  {
+   "name": "transformers",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "5.20.1"
+  },
+  {
+   "name": "triton",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.6.0"
+  },
+  {
+   "name": "truststore",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.10.5"
+  },
+  {
+   "name": "ty",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.0.89"
+  },
+  {
+   "name": "typer",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.27.3"
+  },
+  {
+   "name": "typing-extensions",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.16.0"
+  },
+  {
+   "name": "typing-inspection",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.4.4"
+  },
+  {
+   "name": "ujson",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "6.0.0"
+  },
+  {
+   "name": "umap-learn",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.5.12"
+  },
+  {
+   "name": "uritemplate",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.2.0"
+  },
+  {
+   "name": "urllib3",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.8.0"
+  },
+  {
+   "name": "uv",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.12.1"
+  },
+  {
+   "name": "uvicorn",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.54.0"
+  },
+  {
+   "name": "uvloop",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.23.0"
+  },
+  {
+   "name": "vega-datasets",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.9.0"
+  },
+  {
+   "name": "vegafusion",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.0.3"
+  },
+  {
+   "name": "wandb",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.30.0"
+  },
+  {
+   "name": "wasabi",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.1.3"
+  },
+  {
+   "name": "watchfiles",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.3.0"
+  },
+  {
+   "name": "wcwidth",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.9.2"
+  },
+  {
+   "name": "weasel",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.0.0"
+  },
+  {
+   "name": "weave",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.53.12"
+  },
+  {
+   "name": "webencodings",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.6.1"
+  },
+  {
+   "name": "websocket-client",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.9.2"
+  },
+  {
+   "name": "websockets",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "16.1.1"
+  },
+  {
+   "name": "wheel",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.48.0"
+  },
+  {
+   "name": "widgetsnbextension",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.0.16"
+  },
+  {
+   "name": "wrapt",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2.5.1"
+  },
+  {
+   "name": "xarray",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.9.0"
+  },
+  {
+   "name": "xarray-einstats",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "0.11.0"
+  },
+  {
+   "name": "xgboost",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "3.4.1"
+  },
+  {
+   "name": "xxhash",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.0.1"
+  },
+  {
+   "name": "xyzservices",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "2026.9.1"
+  },
+  {
+   "name": "yarl",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.25.1"
+  },
+  {
+   "name": "yfinance",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "1.7.0"
+  },
+  {
+   "name": "zipp",
+   "provides_extra": null,
+   "requires_dist": null,
+   "version": "4.1.1"
+  }
+ ],
+ "duplicates": [],
+ "fingerprint": "60bd70765f0b0cdcf3ecb346e5aabb6af4aa1454c2b752176039247a13fe4a42",
+ "gpu": null,
+ "note": "pip list of the molab managed environment as supplied by the founder; names and versions only. Source ipynb sha256 9d6572dd2872db8720a3ed76cd1c1062e0db5a243e05c797cdc0083aeaf82fa0",
+ "pip_check": null,
+ "platform": {
+  "abi": "cp313",
+  "glibc": "2.41",
+  "machine": "x86_64",
+  "os": "Linux",
+  "python": "3.13.11"
+ },
+ "runtime": null,
+ "schema": "atalla.env-snapshot/1",
+ "source": "historical-pip-list",
+ "tools": {
+  "marimo": "0.26.1",
+  "pip": "25.3"
+ },
+ "unknown": [
+  "requires_dist",
+  "provides_extra",
+  "active_extras",
+  "loaded_native_libraries",
+  "gpu",
+  "runtime"
+ ]
+}

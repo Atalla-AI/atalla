@@ -30,9 +30,10 @@ report_app = typer.Typer(no_args_is_help=True, help="Quality reports.")
 runtime_app = typer.Typer(no_args_is_help=True, help="Local runtime for Atalla Studio.")
 mcp_app = typer.Typer(no_args_is_help=True, help="Local MCP server for AI agents.")
 schema_app = typer.Typer(no_args_is_help=True, help="Shared JSON Schemas.")
+env_app = typer.Typer(no_args_is_help=True, help="Read-only environment inventory and dependency planning.")
 for name, group in (("dataset", dataset_app), ("sql", sql_app), ("pipeline", pipeline_app),
                     ("report", report_app), ("runtime", runtime_app), ("mcp", mcp_app),
-                    ("schema", schema_app)):
+                    ("schema", schema_app), ("env", env_app)):
     app.add_typer(group, name=name)
 
 Json = Annotated[bool, typer.Option("--json", help="Machine-readable JSON output.")]
@@ -298,6 +299,88 @@ def schema_export(directory: Annotated[Path, typer.Argument(help="Target folder.
 
     write_schemas(directory)
     typer.echo(f"wrote schemas to {directory}")
+
+
+def _env_done(result, as_json: bool = True):
+    payload, code = result
+    typer.echo(json.dumps(payload, indent=2, default=str))
+    if code:
+        raise typer.Exit(code)
+
+
+@command(env_app, "snapshot")
+def env_snapshot(output: Annotated[Optional[Path], typer.Option("--output", "-o", help="New JSON file.")] = None,
+                 no_gpu: Annotated[bool, typer.Option("--no-gpu", help="Skip nvidia-smi and the CuPy runtime probe.")] = False,
+                 pip_check: Annotated[bool, typer.Option("--pip-check", help="Also run `pip check` (read-only).")] = False):
+    """Inventory this environment (read-only; no installs, no environment dump)."""
+    from .compatibility import commands
+
+    _env_done(commands.snapshot(with_gpu=not no_gpu, pip_check=pip_check, output=output))
+
+
+@command(env_app, "diff")
+def env_diff(before: Path, after: Path):
+    """Compare two snapshots. Exit 0 identical, 1 different, 2 invalid."""
+    from .compatibility import commands
+
+    _env_done(commands.diff(before, after))
+
+
+@command(env_app, "plan")
+def env_plan(baseline: Path, report: Annotated[Path, typer.Argument(help="`pip install --dry-run --report` JSON.")],
+             requirement: Annotated[list[str], typer.Option("--require", "-r", help="Requested requirement (repeatable).")],
+             extra_host: Annotated[list[str], typer.Option("--allow-host", help="Extra https index host (default: PyPI only).")] = []):
+    """Verify a pip dry-run report against a baseline snapshot. Exit 0 accept, 3 blocked or unverified."""
+    from .compatibility import commands
+
+    _env_done(commands.plan(baseline, report, requirement, extra_host))
+
+
+@command(env_app, "verify")
+def env_verify(snapshot: Path):
+    """Validate a snapshot document and its fingerprint."""
+    from .compatibility import commands
+
+    _env_done(commands.verify(snapshot))
+
+
+@command(env_app, "validate-evidence")
+def env_validate_evidence(evidence: Path, snapshot: Annotated[Optional[Path], typer.Option("--snapshot")] = None,
+                          sdk_commit: Annotated[Optional[str], typer.Option("--sdk-commit")] = None):
+    """Check that GPU evidence is admissible (identity, snapshot, backends). Never grants a gate."""
+    from .compatibility import commands
+
+    _env_done(commands.validate_evidence(evidence, snapshot, sdk_commit))
+
+
+@command(env_app, "profiles")
+def env_profiles():
+    """Print the profile manifest (channels, operations, evidence state)."""
+    from .compatibility import commands
+
+    _env_done(commands.profile_manifest())
+
+
+@command(env_app, "report")
+def env_report(catalog: Annotated[Optional[Path], typer.Option("--catalog")] = None,
+               resolutions: Annotated[Optional[Path], typer.Option("--resolutions")] = None,
+               attempts: Annotated[Optional[Path], typer.Option("--attempts")] = None):
+    """Compute metrics A (planner), B (metadata readiness) and C (real GPU first attempts) with denominators."""
+    from .compatibility import commands
+
+    _env_done(commands.report(catalog, resolutions, attempts))
+
+
+@command(env_app, "doctor")
+def env_doctor():
+    """Summarise this environment's health from a read-only snapshot."""
+    from .compatibility import commands, inventory, schema
+
+    doc = inventory.collect_live(with_gpu=False, with_pip_check=True)
+    problems = schema.validate_snapshot(doc)
+    report = {"fingerprint": doc["fingerprint"], "distributions": len(doc["distributions"]),
+              "duplicates": doc["duplicates"], "pip_check": doc["pip_check"], "problems": problems}
+    _env_done((report, 0 if not problems and doc["pip_check"]["exit"] == 0 else 1))
 
 
 def main():
