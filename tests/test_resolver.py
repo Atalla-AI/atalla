@@ -137,7 +137,8 @@ def test_modeled_resolver_failures_are_still_reported_as_failures():
     assert out["status"] == "RESOLVER_FAILED" and out["install_allowed"] is False
 
 
-def test_cli_exposes_the_modeled_flag(tmp_path):
+def test_cli_exposes_the_modeled_flag():
+    import typer.main
     from atalla.cli import app as cli
-    result = CliRunner().invoke(cli, ["env", "resolve", "--help"])
-    assert "--modeled" in result.output
+    resolve = typer.main.get_command(cli).commands["env"].commands["resolve"]
+    assert "--modeled" in [option for parameter in resolve.params for option in parameter.opts]

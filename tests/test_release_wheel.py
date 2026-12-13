@@ -205,8 +205,11 @@ def test_install_command_is_hashed_wheel_only_no_deps(tmp_path):
     assert "--hash=sha256:" + "0" * 64 in (tmp_path / "req.txt").read_text()
 
 
-PROBE = ("import json,sys;from atalla.compatibility import release as R;d=json.load(open(sys.argv[1]));"
-         "print(json.dumps(R.verify_installed(d,manifest_verified=sys.argv[2]=='1')))")
+PROBE = ("import glob,importlib.util,json,os,sys;keep=sys.argv[3].split(os.pathsep);"
+         # an editable development install in the runner's site-packages is a SECOND atalla-ai distribution (correctly refused): hide it for this probe
+         "sys.path[:]=[p for p in sys.path if p in keep or not glob.glob(os.path.join(p,'atalla_ai-*.dist-info'))];"
+         "sp=importlib.util.spec_from_file_location('rel',sys.argv[4]);R=importlib.util.module_from_spec(sp);sys.modules['rel']=R;sp.loader.exec_module(R);"
+         "d=json.load(open(sys.argv[1]));print(json.dumps(R.verify_installed(d,manifest_verified=sys.argv[2]=='1')))")
 
 
 def installed_site(wheel, tmp_path, name="site"):
@@ -219,8 +222,9 @@ def installed_site(wheel, tmp_path, name="site"):
 
 def verify_in(site, descriptor, tmp_path, manifest_verified=True, extra_path=""):
     (tmp_path / "d.json").write_text(json.dumps(descriptor))
-    done = subprocess.run([sys.executable, "-c", PROBE, str(tmp_path / "d.json"), "1" if manifest_verified else "0"], capture_output=True, text=True, cwd=tmp_path,
-                          env={"PATH": os.environ["PATH"], "PYTHONPATH": os.pathsep.join(p for p in (str(site), extra_path, DEPS, str(ROOT / "src")) if p), "HOME": str(tmp_path)})
+    done = subprocess.run([sys.executable, "-c", PROBE, str(tmp_path / "d.json"), "1" if manifest_verified else "0", os.pathsep.join(x for x in (str(site), extra_path) if x),
+                                    str(ROOT / "src" / "atalla" / "compatibility" / "release.py")], capture_output=True, text=True, cwd=tmp_path,
+                          env={"PATH": os.environ["PATH"], "PYTHONPATH": os.pathsep.join(p for p in (str(site), extra_path, DEPS) if p), "HOME": str(tmp_path)})
     assert done.returncode == 0, done.stderr[-800:]
     return json.loads(done.stdout)
 
