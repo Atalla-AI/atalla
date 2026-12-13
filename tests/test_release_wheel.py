@@ -206,9 +206,9 @@ def test_install_command_is_hashed_wheel_only_no_deps(tmp_path):
 
 
 PROBE = ("import glob,importlib.util,json,os,sys;keep=sys.argv[3].split(os.pathsep);"
-         # an editable development install in the runner's site-packages is a SECOND atalla-ai distribution (correctly refused): hide it for this probe
-         "sys.path[:]=[p for p in sys.path if p in keep or not glob.glob(os.path.join(p,'atalla_ai-*.dist-info'))];"
          "sp=importlib.util.spec_from_file_location('rel',sys.argv[4]);R=importlib.util.module_from_spec(sp);sys.modules['rel']=R;sp.loader.exec_module(R);"
+         # an editable development install in the runner's site-packages is a SECOND atalla-ai distribution (correctly refused): hide it AFTER packaging is imported
+         "sys.path[:]=[p for p in sys.path if p in keep or not glob.glob(os.path.join(p,'atalla_ai-*.dist-info'))];"
          "d=json.load(open(sys.argv[1]));print(json.dumps(R.verify_installed(d,manifest_verified=sys.argv[2]=='1')))")
 
 
