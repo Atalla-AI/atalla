@@ -29,7 +29,7 @@ def test_nothing_installed_is_reported_not_fatal(monkeypatch):
 
 def test_loads_in_dependency_order_by_absolute_path(monkeypatch, tmp_path):
     libs = {}
-    for name in ("libnvJitLink.so.13", "libcublasLt.so.13", "libcublas.so.13", "libcusparse.so.12", "libcusolver.so.12", "libcurand.so.10", "libnccl.so.2"):
+    for name in ("libnvrtc.so.13", "libnvrtc-builtins.so.13", "libnvJitLink.so.13", "libcublasLt.so.13", "libcublas.so.13", "libcusparse.so.12", "libcusolver.so.12", "libcurand.so.10", "libnccl.so.2"):
         (tmp_path / name).write_bytes(b"x")
         libs[name] = tmp_path / name
     monkeypatch.setattr(metadata, "files", lambda name: [Entry(p) for p in libs.values()])
@@ -38,7 +38,7 @@ def test_loads_in_dependency_order_by_absolute_path(monkeypatch, tmp_path):
     result = worker.preload_nvidia_libs()
     order = [name for name, _ in calls]
     assert order.index("libnvJitLink.so.13") < order.index("libcusparse.so.12") and order.index("libcublasLt.so.13") < order.index("libcublas.so.13")
-    assert all(mode == ctypes.RTLD_GLOBAL for _, mode in calls) and len(result["loaded"]) == 7 and not result["errors"]
+    assert all(mode == ctypes.RTLD_GLOBAL for _, mode in calls) and len(result["loaded"]) == 9 and not result["errors"]
 
 
 def test_load_error_is_diagnostic_not_fatal(monkeypatch, tmp_path):

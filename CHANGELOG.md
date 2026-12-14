@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.0a9 (unreleased)
+## 0.1.0a10 (unreleased)
+
+Fixed (found by running notebook 24 against the released a9 on the same RTX PRO 6000 Blackwell session)
+- cuVS import in the worker still failed with `libnvrtc.so.13: cannot open shared object file`: the NVRTC wheel is now in the by-path preload list of
+  `preload_nvidia_libs` (before nvJitLink). Verified on the device through the installed a9 client with the patched worker: cuVS recall@5 = 1.0
+  for sqeuclidean and inner_product and GPU Jaccard equal to the CPU reference.
+
+## 0.1.0a9 (released 2026-12-14; GPU Jaccard fixed, cuVS still blocked on molab by the missing NVRTC preload, see a10)
 
 Fixed (found by the first real GPU execution of the released a8 worker, NVIDIA RTX PRO 6000 Blackwell, CuPy 14.2.0)
 - `jaccard_pairs` worker operation: `cupyx.scipy.sparse` accepts only bool/float/complex data, so the int32 incidence matrix made every GPU
