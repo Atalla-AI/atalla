@@ -125,7 +125,34 @@ def test_the_release_runs_own_jobs_do_not_block_its_ci_check():
     own = "build\tin_progress\t\thttps://github.com/o/r/actions/runs/777/job/1"
     ci = "test\tcompleted\tsuccess\thttps://github.com/o/r/actions/runs/555/job/2"
     assert module.unfinished_or_failed([own, ci], "777") == []
-    assert module.unfinished_or_failed([own, ci], "") == ["build: in_progress/"]  # without the run id nothing is excluded
+    assert module.unfinished_or_failed([own, ci], "") == []  # release jobs are excluded by name even without the run id
     failed = "dist\tcompleted\tfailure\thttps://github.com/o/r/actions/runs/555/job/3"
     assert module.unfinished_or_failed([own, ci, failed], "777") == ["dist: completed/failure"]
     assert module.unfinished_or_failed([own], "777") == ["the tagged commit has no recorded check runs"]
+
+
+def test_failed_earlier_release_attempts_do_not_block_a_retry_but_ci_failures_do():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("verify_release_tag", ROOT / "scripts" / "verify_release_tag.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    ci = "test\tcompleted\tsuccess\thttps://github.com/o/r/actions/runs/555/job/2"
+    old = ["build\tcompleted\tfailure\thttps://github.com/o/r/actions/runs/1/job/1", "build\tcompleted\tfailure\thttps://github.com/o/r/actions/runs/2/job/1",
+           "verify-published (a)\tcompleted\tskipped\thttps://github.com/o/r/actions/runs/2/job/9", "attest\tcompleted\tskipped\thttps://github.com/o/r/actions/runs/2/job/8"]
+    assert module.unfinished_or_failed([ci, *old], "3") == []
+    assert module.unfinished_or_failed(old, "3") == ["the tagged commit has no recorded check runs"]  # release jobs alone are not CI
+    assert module.unfinished_or_failed([ci.replace("success", "failure"), *old], "3") == ["test: completed/failure"]
+
+
+def test_ci_workflow_has_no_job_named_like_a_release_job():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("verify_release_tag", ROOT / "scripts" / "verify_release_tag.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    import re
+
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    jobs = set(re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", text.split("jobs:", 1)[1], flags=re.M))
+    assert jobs and not [j for j in jobs if module.is_release_job(j)], jobs

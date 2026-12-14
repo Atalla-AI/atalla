@@ -31,11 +31,20 @@ def on_branch(commit: str, branch: str) -> bool:
     return git("merge-base", "--is-ancestor", commit, branch).returncode == 0
 
 
+# Job names of release.yml. They are check runs of the tagged commit as well: the running one is necessarily unfinished while this verifier runs
+# and the jobs of an earlier FAILED release attempt stay on the commit forever, so neither may block a retry. Only CI jobs (test, dist,
+# release-rehearsal, dependency-review, ...) are required to pass; tests/test_release_tools.py keeps ci.yml free of these names.
+RELEASE_JOB_NAMES = ("build", "attest", "release", "verify-published")
+
+
+def is_release_job(name: str) -> bool:
+    return name in RELEASE_JOB_NAMES or name.startswith("verify-published (")
+
+
 def unfinished_or_failed(lines: list[str], own_run_id: str = "") -> list[str]:
-    """Problems among ``name<TAB>status<TAB>conclusion<TAB>details_url`` lines. The release run's own jobs are excluded: they are
-    check runs of the tagged commit too, and are necessarily still running while this verifier runs."""
+    """Problems among ``name<TAB>status<TAB>conclusion<TAB>details_url`` lines. Release workflow jobs are excluded (see RELEASE_JOB_NAMES)."""
     runs = [line.split("\t") for line in lines if line.strip()]
-    runs = [r for r in runs if not (own_run_id and f"/actions/runs/{own_run_id}/" in (r[3] if len(r) > 3 else ""))]
+    runs = [r for r in runs if not (own_run_id and f"/actions/runs/{own_run_id}/" in (r[3] if len(r) > 3 else "")) and not is_release_job(r[0])]
     if not runs:
         return ["the tagged commit has no recorded check runs"]
     return [f"{r[0]}: {r[1]}/{r[2]}" for r in runs if r[1] != "completed" or r[2] not in ("success", "skipped")]
