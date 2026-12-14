@@ -233,3 +233,17 @@ def test_individual_rapids_and_inference_profiles_are_never_validated_and_blocke
             assert profile["channel"] == "blocked" and "BLOCKED_DEPENDENCY" in profile["note"]
     assert "numba==0.65.0" in profiles.PROFILES["rapids-inference-coexistence"]["note"]
     assert profiles.manifest()["stable"] is None
+
+
+def test_dec15_profiles_claim_nothing_validated_and_keep_vllm_separate():
+    from atalla.compatibility import profiles
+
+    for name in ("rapids-cupy", "rapids-cuvs", "inference-sm120-vllm-atalla-owned", "inference-transformers-reference", "gpu-data-inference-combined"):
+        entry = profiles.PROFILES[name]
+        assert entry["channel"] in {"candidate", "experimental", "blocked"}, name  # one incremental session is not validation
+        assert entry["provider"] == "molab"
+    assert profiles.PROFILES["inference-sm120-vllm-atalla-owned"]["channel"] == "blocked"
+    reference = profiles.PROFILES["inference-transformers-reference"]
+    assert "REFERENCE ONLY" in reference["note"] and "VLLM_SM120_VALIDATED" in reference["note"]
+    assert not any("vllm" in package for package in reference["packages"])
+    assert profiles.manifest()["stable"] is None

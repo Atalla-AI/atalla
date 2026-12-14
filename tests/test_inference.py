@@ -111,3 +111,9 @@ def test_tools_need_approval_and_workspace_match():
     for bad in (approve(approved=False), approve(workspace_id="ws2"), approve(proposal_id="other")):
         with pytest.raises(SecurityError):
             tools.authorize(proposal, bad, "ws1")
+
+
+def test_protocol_rejects_unknown_and_tool_roles():
+    for role in ("tool", "function", "developer", "", "User"):
+        with pytest.raises(ValidationError):
+            request(messages=[{"role": role, "content": "hi"}])
