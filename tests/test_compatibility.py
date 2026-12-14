@@ -220,3 +220,16 @@ def test_cli_contract(tmp_path, baseline):
     assert runner.invoke(app, ["env", "verify", str(junk)]).exit_code == 2
     assert json.loads(runner.invoke(app, ["env", "report"]).output)["A"]["value"] == 1.0
     assert runner.invoke(app, ["env", "profiles"]).exit_code == 0
+
+
+def test_individual_rapids_and_inference_profiles_are_never_validated_and_blocked_ones_keep_their_packages():
+    names = ("rapids-cudf", "rapids-cudf-polars", "rapids-dask-cudf", "rapids-cuml", "rapids-cugraph", "rapids-rmm",
+             "inference-sm120-vllm", "rapids-inference-coexistence")
+    for name in names:
+        profile = profiles.PROFILES[name]
+        assert profile["channel"] != "validated" and profile["provider"] == "molab"
+        assert profile["packages"] and "live-dry-run" in profile["evidence"]
+        if name != "rapids-rmm":
+            assert profile["channel"] == "blocked" and "BLOCKED_DEPENDENCY" in profile["note"]
+    assert "numba==0.65.0" in profiles.PROFILES["rapids-inference-coexistence"]["note"]
+    assert profiles.manifest()["stable"] is None
