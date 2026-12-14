@@ -6,6 +6,11 @@ Fixed (found by the first real GPU execution of the released a8 worker, NVIDIA R
 - `jaccard_pairs` worker operation: `cupyx.scipy.sparse` accepts only bool/float/complex data, so the int32 incidence matrix made every GPU
   Jaccard request fail with `OPERATION_ERROR: ValueError: Only bool, float32, float64, complex64 and complex128 are supported`. The matrix is now
   float64 (exact for these integer counts) and the sizes and shared counts are converted back to int64 before the exact integer threshold test.
+- cuVS on molab (found by running notebook 24's profile on the device): the worker could not import cuVS because (1) the cuVS wheels find NCCL through an
+  RPATH beside themselves while molab keeps `nvidia-nccl-cu13` in the base site-packages (`libnccl.so.2` not found): the worker now opens the installed
+  wheel's library by absolute path with ctypes before importing cuVS (`preload_nccl`, diagnostic result, never fatal); and (2) the worker's environment
+  allowlist dropped the platform's own `LD_LIBRARY_PATH` (which molab points at the NVIDIA `cu13/lib` directories for libcublas/libcusolver): it is now
+  forwarded unchanged. The SDK sets no environment variable and no library path.
 - Known and unchanged: the GPU `dedupe_exact` operations refuse an empty frame (`UNSUPPORTED_OPERATION: rows must be 1..5000000`); this is a documented
   explicit rejection, not a silent fallback.
 

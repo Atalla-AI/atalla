@@ -30,7 +30,9 @@ SUPPORTED = {"filter", "dedupe_exact", "profile", "aggregate"}  # executor opera
 NEEDS = {"filter": ("cudf",), "dedupe_exact": ("cudf", "cupy"), "profile": ("cudf",), "aggregate": ("cudf",)}
 OPERATIONS = SUPPORTED | {"dedupe_exact_cupy", "jaccard_pairs", "cuvs_search", "probe", "diag_cudf_polars", "diag_dask_cudf", "diag_rmm",
                           "diag_cuml_kmeans", "diag_cugraph_pagerank"}  # worker API (SDK functions, not pipeline steps)
-SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES")
+# LD_LIBRARY_PATH is forwarded UNCHANGED when the platform already set it (molab points it at the NVIDIA wheels' cu13/lib directories, which
+# the cuVS libraries need for libcublas/libcusolver). The SDK never sets or edits it.
+SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "LD_LIBRARY_PATH")
 GPU_DEDUPE_DTYPES = (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
                      pl.String, pl.Boolean, pl.Date)
 GPU_FILTER_DTYPES = GPU_DEDUPE_DTYPES + (pl.Float32, pl.Float64)

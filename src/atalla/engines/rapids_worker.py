@@ -323,6 +323,32 @@ def op_dedupe_exact_cupy(workdir, request, cupy, cudf):
     return {"output": write_arrow(workdir, request, {"keep": mask}), "result": {"kept": int(mask.sum())}}
 
 
+def preload_nccl():
+    """Load the installed ``nvidia-nccl-cu13`` library by absolute path before cuVS is imported.
+
+    The cuVS wheels find NCCL through an RPATH beside themselves (``$ORIGIN/../../nvidia/nccl/lib``). On molab the base environment's
+    site-packages (where NCCL already is) differs from the notebook environment's (where the cuVS wheels are installed), so that lookup fails with
+    ``libnccl.so.2: cannot open shared object file``. No environment variable and no search path is set; the library of the already installed
+    wheel is opened with ctypes, the same way PyTorch preloads its NVIDIA libraries. Never fatal: the result is diagnostic."""
+    import ctypes
+    import importlib.metadata as metadata
+
+    try:
+        files = metadata.files("nvidia-nccl-cu13") or []
+    except metadata.PackageNotFoundError:
+        return {"loaded": None, "reason": "nvidia-nccl-cu13 is not installed"}
+    for entry in files:
+        if entry.name.startswith("libnccl.so"):
+            path = Path(str(entry.locate()))
+            if path.is_file():
+                try:
+                    ctypes.CDLL(str(path), ctypes.RTLD_GLOBAL)
+                except OSError as error:
+                    return {"loaded": None, "error": f"{type(error).__name__}: {error}"}
+                return {"loaded": path.name, "distribution": "nvidia-nccl-cu13"}
+    return {"loaded": None, "reason": "libnccl.so was not found in the nvidia-nccl-cu13 file list"}
+
+
 def smoke(component, cupy, cudf):
     """One tiny synchronized operation per component; returns the description or raises."""
     if component == "cupy":
@@ -334,6 +360,7 @@ def smoke(component, cupy, cudf):
             raise WorkerError("OPERATION_ERROR", "cuDF smoke sum was wrong")
         return "cudf.Series.sum == 6"
     if component == "cuvs":
+        preload_nccl()
         try:
             from cuvs.neighbors import brute_force
         except ImportError as error:
@@ -479,10 +506,11 @@ def op_jaccard_pairs(workdir, request, cupy, cudf):
 
 
 def op_cuvs_search(workdir, request, cupy, cudf):
+    nccl = preload_nccl()
     try:
         from cuvs.neighbors import brute_force
     except ImportError as error:
-        raise WorkerError("CUVS_NOT_INSTALLED", f"{type(error).__name__}: {error}") from None
+        raise WorkerError("CUVS_NOT_INSTALLED", f"{type(error).__name__}: {error} (nccl preload: {nccl})") from None
     params = request["params"]
     k, metric, dimensions = int(params["k"]), params["metric"], int(params["dimensions"])
     if metric not in ("sqeuclidean", "inner_product") or not 0 < k <= MAX_K or not 0 < dimensions <= MAX_DIMENSIONS:
