@@ -1,10 +1,14 @@
 """Conservative, explicit backend selection. There is no silent fallback."""
 
+import os
+
 from ..capabilities import AVAILABLE, probe_gpu
 from ..exceptions import AtallaError, EngineUnavailableError
 from . import cudf, rapids
 
 AUTO_GPU_MIN_ROWS = 1_000_000
+NATIVE_ENV = "ATALLA_NATIVE_LIBRARY"
+NATIVE_SUPPORTED = {"dedupe_exact"}
 
 
 class Selector:
@@ -13,6 +17,8 @@ class Selector:
         self._cudf = None
         self.worker = None  # RapidsWorker when ATALLA_RAPIDS_PYTHON is configured
         self._worker_state = None  # (usable, reason), probed once per run
+        self.native = None  # NativeProvider when ATALLA_NATIVE_LIBRARY is set and verified
+        self._native_state = None
 
     def _gpu(self):
         if self._cudf is None:
@@ -40,11 +46,32 @@ class Selector:
             return False, reason
         return rapids.supports(op, self.worker)
 
+    def _native_provider(self) -> tuple[bool, str | None]:
+        """Opt-in only (the library path comes from ATALLA_NATIVE_LIBRARY). Every check is fail-closed; nothing is downloaded or searched for."""
+        if self._native_state is None:
+            from ..native import NativeUnavailable
+            from ..native import loader as native_loader
+            from ..native.provider import open_provider
+
+            try:
+                self.native = open_provider(os.environ[NATIVE_ENV], native_loader.APPROVED)
+                self._native_state = (True, None)
+            except NativeUnavailable as error:
+                self._native_state = (False, f"native library unavailable: {error}")
+        return self._native_state
+
     def choose(self, op: str, rows: int) -> tuple[str, str | None]:
         """Return ``(backend, fallback_reason)``."""
         cpu = "duckdb-cpu" if op == "sql" else "polars-cpu"
         if self.preference == "cpu":
             return cpu, None
+        if self.preference == "gpu" and op in NATIVE_SUPPORTED and os.environ.get(NATIVE_ENV):
+            usable, reason = self._native_provider()   # explicitly requested: no silent switch to another GPU backend
+            if usable:
+                return "native-sm120-gpu", None
+            if not self.allow_cpu_fallback:
+                raise EngineUnavailableError(f"{reason}. Set engine.allow_cpu_fallback to run this step on the CPU.")
+            return cpu, reason
         if self.preference == "auto":
             if op in rapids.SUPPORTED and rows >= AUTO_GPU_MIN_ROWS and self._worker_supports(op)[0]:
                 return "rapids-worker-gpu", None
