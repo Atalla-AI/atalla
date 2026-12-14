@@ -56,7 +56,8 @@ class ModelInfo(_Model):
     license: str
     dtype: Literal["bfloat16", "float16"]
     est_vram_mib: int
-    validated: bool  # True only with GPU evidence for this exact revision
+    validated: bool  # True only with GPU evidence for this exact revision on the SERVED backend
+    validated_backends: tuple[str, ...] = ()  # backends with recorded GPU evidence for this revision (e.g. the Transformers reference)
 
 
 class RuntimeHealth(_Model):

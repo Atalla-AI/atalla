@@ -32,14 +32,43 @@ MAX_BODY = 28_000_000
 SQL_TIMEOUT = 60
 
 
+class ChatHttpError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
 class Runtime:
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, chat=None):
         self.workspace = workspace
+        self.chat = chat  # atalla.inference.transport.ChatService or None (no chat routes beyond a truthful OFFLINE status)
         self.queries: dict[str, subprocess.Popen] = {}
         self.history: list[dict] = []
         self.jobs = threading.BoundedSemaphore(1)
         self.sql_slots = threading.BoundedSemaphore(2)
         self.lock = threading.Lock()
+
+    # chat (optional inference transport; the engine behind it is whatever the operator configured) ----------------------
+    def _chat(self):
+        if self.chat is None:
+            from ..inference.transport import ChatService
+
+            self.chat = ChatService(None, "local")
+        return self.chat
+
+    def get_chat_status(self, query):
+        return self._chat().status()
+
+    def post_chat_cancel(self, body):
+        return self._chat().cancel(body)
+
+    def post_chat_approve(self, body):
+        from ..inference.transport import ChatError
+
+        try:
+            return self._chat().approve(body)
+        except ChatError as error:
+            raise ChatHttpError(error.status, str(error)) from None
 
     # GET -------------------------------------------------------------
     def get_health(self, query):
@@ -282,13 +311,48 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
                     raise ValueError
             except ValueError:
                 return self._error(HTTPStatus.BAD_REQUEST, "invalid JSON body")
+            if urlsplit(self.path).path == "/api/chat/stream":
+                return self._authorized(lambda: self._chat_stream(body))
             self._authorized(lambda: self._dispatch("post", urlsplit(self.path).path, body))
+
+        def _chat_stream(self, body):
+            """Server-sent events. Disconnect (client abort) closes the generator, which cancels the engine and frees the slot."""
+            from ..inference.transport import ChatError
+
+            service = runtime._chat()
+            try:
+                request = service.validate(body)
+                service.acquire()
+            except ChatError as error:
+                return self._error(error.status, str(error))
+            self.send_response(HTTPStatus.OK)
+            origin = self.headers.get("Origin")
+            if origin and origin in guard.origins:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            for name, value in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"),
+                                ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+                                ("Connection", "close")):
+                self.send_header(name, value)
+            self.end_headers()
+            self.close_connection = True
+            frames = service.stream(request)
+            try:
+                for chunk in frames:
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                pass  # the client left: closing `frames` below cancels the engine
+            finally:
+                frames.close()
 
         def _authorized(self, action):
             if not guard.check_token(self.headers.get("Authorization")):
                 return self._error(HTTPStatus.UNAUTHORIZED, "missing or invalid session token")
             try:
                 action()
+            except ChatHttpError as error:
+                self._error(error.status, str(error))
             except PipelineValidationError as error:
                 self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(error), error.problems)
             except SecurityError as error:
@@ -339,11 +403,16 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
 
 
 def create_server(workspace_root, port: int = 8765, static: str | None = None,
-                  allow_origins: tuple[str, ...] = ()):
-    """Bind to loopback only. Returns ``(server, guard)``."""
+                  allow_origins: tuple[str, ...] = (), chat_engine=None):
+    """Bind to loopback only. Returns ``(server, guard)``. `chat_engine` (optional) is an atalla.inference Engine; without one the chat status is OFFLINE."""
     server = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     guard = Guard(server.server_address[1], allow_origins)
-    runtime = Runtime(Workspace(workspace_root))
+    chat = None
+    if chat_engine is not None:
+        from ..inference.transport import ChatService
+
+        chat = ChatService(chat_engine, "local")
+    runtime = Runtime(Workspace(workspace_root), chat)
     server.RequestHandlerClass = make_handler(
         runtime, guard, Path(static).resolve() if static else None)
     return server, guard
