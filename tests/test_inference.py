@@ -1,0 +1,113 @@
+import os
+import subprocess
+import sys
+
+import pytest
+from pydantic import ValidationError
+
+from atalla.exceptions import EngineUnavailableError, SecurityError
+from atalla.inference import (ChatRequest, FakeInferenceEngine, InferenceConfig, ToolApproval,
+                              VllmEngine, create_engine)
+from atalla.inference import compat, models, structured, tools
+from atalla.inference.engine import collect
+
+REV = "a" * 40
+
+
+def request(**kw):
+    base = dict(request_id="req-00000001", workspace_id="ws1", model_id="Qwen/Qwen2.5-0.5B-Instruct",
+                messages=[{"role": "user", "content": "hi"}])
+    return ChatRequest(**{**base, **kw})
+
+
+def test_import_loads_no_heavy_runtime(tmp_path):
+    code = ("import sys, atalla.inference;"
+            "print([m for m in ('torch','vllm','cupy','transformers','huggingface_hub') if m in sys.modules])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         env={"PYTHONPATH": os.pathsep.join(sys.path), "PATH": ""})
+    assert out.stdout.strip() == "[]", out.stderr
+
+
+def test_config_rejects_unsafe_settings():
+    ok = InferenceConfig(model_id="m", revision=REV)
+    assert ok.trust_remote_code is False and ok.tensor_parallel_size == 1
+    for bad in ({"revision": "main"}, {"trust_remote_code": True}, {"tensor_parallel_size": 2},
+                {"dtype": "float8"}, {"gpu_memory_utilization": 0.9}, {"typo": 1}):
+        with pytest.raises(ValidationError):
+            InferenceConfig(**{"model_id": "m", "revision": REV, **bad})
+
+
+def test_protocol_rejects_bad_requests():
+    for bad in ({"request_id": "x"}, {"max_tokens": 0}, {"messages": []}, {"workspace_id": "../x"}, {"extra": 1}):
+        with pytest.raises(ValidationError):
+            request(**bad)
+
+
+def test_fake_engine_is_labelled_mocked_and_streams():
+    engine = FakeInferenceEngine()
+    assert engine.health().provenance == "MOCKED"
+    response = collect(engine, request())
+    assert response.provenance == "MOCKED" and response.text == "This is a mocked reply."
+    assert [d.index for d in engine.stream(request())] == [0, 1, 2, 3, 4]
+
+
+def test_cancel_and_close():
+    engine = FakeInferenceEngine()
+    stream = engine.stream(request())
+    next(stream)
+    engine.cancel("req-00000001")
+    assert list(stream) == []
+    assert collect(engine, request()).finish_reason == "cancelled"
+    engine.close()
+    with pytest.raises(EngineUnavailableError):
+        list(engine.stream(request()))
+
+
+def test_max_tokens_bounds_output():
+    assert len(list(FakeInferenceEngine().stream(request(max_tokens=2)))) == 2
+
+
+def test_vllm_engine_refuses_without_gates():
+    engine = VllmEngine(InferenceConfig(model_id="m", revision=REV))
+    assert engine.health().state == "OFFLINE"
+    with pytest.raises(EngineUnavailableError, match="UNKNOWN"):
+        engine.load()
+    with pytest.raises(EngineUnavailableError):
+        list(engine.stream(request()))
+    with pytest.raises(EngineUnavailableError):
+        create_engine(None)
+
+
+def test_compat_wrong_sm_is_a_problem():
+    verdict = compat.check(sm=(7, 5), torch_cuda="13.0")
+    assert not verdict["ok"] and any("SM 7.5" in p for p in verdict["problems"])
+
+
+def test_model_allowlist_not_validated():
+    assert "Qwen/Qwen2.5-0.5B-Instruct" in models.allowed_models()
+    assert models.model_info("Qwen/Qwen2.5-0.5B-Instruct", REV).validated is False
+    with pytest.raises(ValueError):
+        models.model_info("evil/model", REV)
+
+
+def test_tool_parsing_is_strict():
+    good = structured.parse_tool_call('{"tool":"dataset_profile","arguments":{"dataset_id":"d1"}}')
+    assert good.mutating is False and good.requires_confirmation
+    assert structured.parse_tool_call(
+        '{"tool":"pipeline_draft_save","arguments":{"pipeline_id":"p","spec":{}}}').mutating
+    for bad in ("not json", '{"tool":"shell","arguments":{}}', '{"tool":"dataset_profile","arguments":{"x":1}}',
+                '{"tool":"dataset_profile"}', '[]', "x" * 5000):
+        with pytest.raises(ValueError):
+            structured.parse_tool_call(bad)
+
+
+def test_tools_need_approval_and_workspace_match():
+    proposal = structured.parse_tool_call('{"tool":"dataset_profile","arguments":{"dataset_id":"d1"}}')
+    with pytest.raises(SecurityError):
+        tools.authorize(proposal, None, "ws1")
+    approve = lambda **kw: ToolApproval(**{"proposal_id": proposal.proposal_id, "approved": True,
+                                           "workspace_id": "ws1", **kw})
+    assert tools.authorize(proposal, approve(), "ws1").name == "dataset_profile"
+    for bad in (approve(approved=False), approve(workspace_id="ws2"), approve(proposal_id="other")):
+        with pytest.raises(SecurityError):
+            tools.authorize(proposal, bad, "ws1")
