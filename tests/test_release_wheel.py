@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # offline developer machines build with the already installed backend; CI (network) lets `build` create its own isolated environment
 ISOLATION = [] if importlib.util.find_spec("hatchling") is None else ["--no-isolation"]
 DEPS = os.pathsep.join(p for p in sys.path if p and Path(p).is_dir() and not (Path(p) / "atalla").is_dir())
-TAG = "v0.1.0-alpha.9"
+TAG = "v0.1.0-alpha.10"
 BASE = f"https://github.com/Atalla-AI/atalla/releases/download/{TAG}/"
 
 
@@ -60,7 +60,7 @@ def rewrite(wheel, out, mutate):
 
 def test_wheel_is_pure_clean_and_self_consistent(built):
     wheel, info = built
-    assert info["name"] == "atalla-ai" and info["tags"] == ["py3-none-any"] and info["version"] == "0.1.0a9"
+    assert info["name"] == "atalla-ai" and info["tags"] == ["py3-none-any"] and info["version"] == "0.1.0a10"
     assert set(info["requires_python"].split(",")) == {">=3.13", "<3.14"} and not any("cupy" in r or "cudf" in r or "cuvs" in r for r in info["requires_dist"] if "extra ==" not in r)
     names = zipfile.ZipFile(wheel).namelist()
     assert not [n for n in names if n.endswith((".pyc", ".so")) or "__pycache__" in n or "/tests/" in n or n.startswith(("evidence", "_work"))]
@@ -95,7 +95,7 @@ def test_tampered_wheels_are_rejected(built, tmp_path):
         "WHEEL_FORBIDDEN_MEMBER": lambda m: {**m, "atalla/x.cpython-313.pyc": b"\0"},
         "WHEEL_UNSAFE_MEMBER": lambda m: {**m, "../evil.py": b"x"},
         "WHEEL_DIRECT_URL": lambda m: {**m, f"{info['dist_info']}/direct_url.json": b"{}"},
-        "WHEEL_METADATA_MISMATCH": lambda m: {**m, f"{info['dist_info']}/METADATA": m[f"{info['dist_info']}/METADATA"].replace(b"Version: 0.1.0a9", b"Version: 0.1.0a7")},
+        "WHEEL_METADATA_MISMATCH": lambda m: {**m, f"{info['dist_info']}/METADATA": m[f"{info['dist_info']}/METADATA"].replace(b"Version: 0.1.0a10", b"Version: 0.1.0a7")},
     }
     for code, mutate in cases.items():
         out = rewrite(wheel, tmp_path / wheel.name, mutate)
@@ -108,7 +108,7 @@ def test_tampered_wheels_are_rejected(built, tmp_path):
 
 def test_not_a_wheel_and_bad_names(tmp_path):
     (tmp_path / "x.whl").write_bytes(b"not a zip")
-    for name, code in (("x.whl", "WHEEL_NAME"), ("atalla_ai-0.1.0a9-py3-none-any.whl", "WHEEL_UNREADABLE")):
+    for name, code in (("x.whl", "WHEEL_NAME"), ("atalla_ai-0.1.0a10-py3-none-any.whl", "WHEEL_UNREADABLE")):
         path = tmp_path / name
         path.write_bytes(b"not a zip")
         with pytest.raises(R.ReleaseError) as error:

@@ -323,8 +323,9 @@ def op_dedupe_exact_cupy(workdir, request, cupy, cudf):
     return {"output": write_arrow(workdir, request, {"keep": mask}), "result": {"kept": int(mask.sum())}}
 
 
-# (wheel names to try, library file prefixes) in dependency order: nvJitLink before cuSPARSE/cuSOLVER, cuBLASLt before cuBLAS.
+# (wheel names to try, library file prefixes) in dependency order: NVRTC and nvJitLink before cuSPARSE/cuSOLVER, cuBLASLt before cuBLAS.
 NVIDIA_PRELOAD = (
+    (("nvidia-cuda-nvrtc", "nvidia-cuda-nvrtc-cu13"), ("libnvrtc-builtins.so.", "libnvrtc.so.")),
     (("nvidia-nvjitlink", "nvidia-nvjitlink-cu13"), ("libnvJitLink.so.",)),
     (("nvidia-cublas", "nvidia-cublas-cu13"), ("libcublasLt.so.", "libcublas.so.")),
     (("nvidia-cusparse", "nvidia-cusparse-cu13"), ("libcusparse.so.",)),

@@ -1,5 +1,5 @@
 # Manual-only GitHub PRE-release of the CPU SDK. Nothing is published to PyPI or any other index.
-# 1. Merge the release PR; create and push the ANNOTATED tag yourself (e.g. v0.1.0-alpha.9) on the exact merged, CI-green commit.
+# 1. Merge the release PR; create and push the ANNOTATED tag yourself (e.g. v0.1.0-alpha.10) on the exact merged, CI-green commit.
 # 2. Run this workflow from the Actions tab with that tag. It refuses a tag that is missing, off main, without green CI, or that
 #    does not match the package version.
 # build (read only) -> attest (the only job with id-token/attestations) -> release (the only job that can write releases; draft first,
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release, e.g. v0.1.0-alpha.9"
+        description: "Existing tag to release, e.g. v0.1.0-alpha.10"
         required: true
         type: string
 permissions:
