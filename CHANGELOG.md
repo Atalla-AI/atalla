@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.0a10 (unreleased)
+## 0.1.0a11 (unreleased)
+
+0.1.0a10 was never released: its tag `v0.1.0-alpha.10` was pushed on a CI-green commit, but a first release attempt failed (the tag was not yet
+fetched locally when the workflow was started) and left failing `build` check runs on the commit; the tag verifier counted them and refused every
+retry. Fixed here: release.yml's own job names are never counted as CI (CI jobs still all have to pass), with a guard that ci.yml uses none of those
+names. The tag stays as an unreleased marker and is not reused. Everything listed for a10 ships in a11.
+
+## 0.1.0a10 (never released; shipped in a11)
 
 Fixed (found by running notebook 24 against the released a9 on the same RTX PRO 6000 Blackwell session)
 - cuVS import in the worker still failed with `libnvrtc.so.13: cannot open shared object file`: the NVRTC wheel is now in the by-path preload list of
