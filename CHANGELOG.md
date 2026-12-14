@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0a9 (unreleased)
+
+Fixed (found by the first real GPU execution of the released a8 worker, NVIDIA RTX PRO 6000 Blackwell, CuPy 14.2.0)
+- `jaccard_pairs` worker operation: `cupyx.scipy.sparse` accepts only bool/float/complex data, so the int32 incidence matrix made every GPU
+  Jaccard request fail with `OPERATION_ERROR: ValueError: Only bool, float32, float64, complex64 and complex128 are supported`. The matrix is now
+  float64 (exact for these integer counts) and the sizes and shared counts are converted back to int64 before the exact integer threshold test.
+- Known and unchanged: the GPU `dedupe_exact` operations refuse an empty frame (`UNSUPPORTED_OPERATION: rows must be 1..5000000`); this is a documented
+  explicit rejection, not a silent fallback.
+
 ## 0.1.0a8 (unreleased)
 
 0.1.0a7 was never released: its tag `v0.1.0-alpha.7` was pushed, but the release workflow stopped at its own tag check (the run counted its own
