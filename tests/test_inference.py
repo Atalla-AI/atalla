@@ -117,3 +117,77 @@ def test_protocol_rejects_unknown_and_tool_roles():
     for role in ("tool", "function", "developer", "", "User"):
         with pytest.raises(ValidationError):
             request(messages=[{"role": role, "content": "hi"}])
+
+
+# --- Transformers reference engine (fake backend: CPU only, nothing about a real model or GPU) -------------------------------------------
+
+PINNED = "7ae557604adf67be50417f59c2c2f167def9a775"
+
+
+class FakeBackend:
+    def __init__(self, pieces=("a ", "b ", "c ", "d ")):
+        self.pieces, self.closed, self.seen = pieces, False, None
+
+    def generate_stream(self, messages, max_tokens, temperature, should_stop):
+        self.seen = (messages, max_tokens, temperature)
+        for piece in self.pieces:
+            if should_stop():
+                return
+            yield piece
+
+    def close(self):
+        self.closed = True
+
+
+def hf_engine(backend=None, revision=PINNED, model="Qwen/Qwen2.5-0.5B-Instruct"):
+    from atalla.inference.transformers_engine import TransformersEngine
+
+    return TransformersEngine(InferenceConfig(model_id=model, revision=revision), backend or FakeBackend())
+
+
+def test_transformers_engine_streams_and_never_claims_vllm_or_gpu_validation():
+    engine = hf_engine()
+    assert engine.health().state == "OFFLINE"
+    engine.load()
+    health = engine.health()
+    assert health.backend == "transformers-reference" and health.provenance == "UNVERIFIED" and "not vLLM" in health.detail
+    response = collect(engine, request())
+    assert response.text == "a b c d " and response.provenance == "UNVERIFIED" and "vllm" not in health.backend.lower()
+
+
+def test_transformers_engine_refuses_unlisted_models_and_unpinned_revisions():
+    for engine in (hf_engine(model="evil/model"), hf_engine(revision="b" * 40)):
+        with pytest.raises(EngineUnavailableError):
+            engine.load()
+    with pytest.raises(EngineUnavailableError):
+        list(hf_engine().stream(request()))          # not loaded
+
+
+def test_transformers_engine_cancel_stops_generation_and_one_at_a_time():
+    engine = hf_engine(FakeBackend(tuple("x " * 50)))
+    engine.load()
+    stream = engine.stream(request(request_id="req-aaaaaaaa"))
+    first = next(stream)
+    with pytest.raises(EngineUnavailableError):
+        next(engine.stream(request(request_id="req-bbbbbbbb")))       # second concurrent generation refused
+    engine.cancel("req-aaaaaaaa")
+    rest = list(stream)
+    assert first.text and len(rest) <= 1 and engine.was_cancelled("req-aaaaaaaa")
+    assert list(engine.stream(request(request_id="req-cccccccc")))     # the lock was released
+
+
+def test_create_engine_selects_backend_without_importing_a_runtime():
+    from atalla.inference.transformers_engine import TransformersEngine
+
+    config = InferenceConfig(model_id="Qwen/Qwen2.5-0.5B-Instruct", revision=PINNED)
+    assert isinstance(create_engine(config, backend="transformers-reference"), TransformersEngine)
+    assert isinstance(create_engine(config), VllmEngine)
+    with pytest.raises(EngineUnavailableError):
+        create_engine(config, backend="other")
+
+
+def test_transformers_import_loads_no_heavy_runtime():
+    code = ("import sys, atalla.inference.transformers_engine;"
+            "print([m for m in ('torch','vllm','cupy','transformers','huggingface_hub') if m in sys.modules])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={"PYTHONPATH": os.pathsep.join(sys.path), "PATH": ""})
+    assert out.stdout.strip() == "[]", out.stderr

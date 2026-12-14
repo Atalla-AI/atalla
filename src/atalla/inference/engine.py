@@ -101,9 +101,16 @@ class VllmEngine:
         self._llm = None
 
 
-def create_engine(config: InferenceConfig | None = None, mock: bool = False) -> Engine:
+def create_engine(config: InferenceConfig | None = None, mock: bool = False, backend: str = "vllm") -> Engine:
+    """`backend="transformers-reference"` selects the Transformers reference engine (never a vLLM label)."""
     if mock:
         return FakeInferenceEngine()
     if config is None:
         raise EngineUnavailableError("a real engine needs an InferenceConfig")
+    if backend == "transformers-reference":
+        from .transformers_engine import TransformersEngine
+
+        return TransformersEngine(config)
+    if backend != "vllm":
+        raise EngineUnavailableError(f"unknown backend {backend!r}")
     return VllmEngine(config)
