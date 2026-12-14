@@ -266,11 +266,18 @@ def serve_command(
     frontend: Annotated[Optional[Path], typer.Option(help="Static Studio build (out/).")] = None,
     allow_origin: Annotated[Optional[list[str]], typer.Option(
         help="Extra browser origin, e.g. a dev server.")] = None,
+    mock_chat: Annotated[bool, typer.Option("--mock-chat", help="Enable the MOCKED chat engine (fixed text, labeled MOCKED; for UI development only).")] = False,
 ):
     """Start the local API on 127.0.0.1 and print a one-time session link."""
     from .runtime.local_api import create_server
 
-    server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()))
+    engine = None
+    if mock_chat:
+        from .inference import create_engine
+
+        engine = create_engine(mock=True)
+        typer.echo("chat: MOCKED engine enabled (not a model)")
+    server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()), chat_engine=engine)
     typer.echo(f"Atalla runtime on http://127.0.0.1:{port} (workspace {workspace})")
     if frontend:
         typer.echo(f"Open: http://127.0.0.1:{port}/app#token={guard.token}")
