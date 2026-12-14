@@ -246,3 +246,13 @@ def test_dispatch_runs_the_exact_verified_binary_end_to_end(monkeypatch, built, 
     step = next(s for s in result["history"] if s["node_id"] == "d")
     assert step["backend"] == "native-sm120-gpu" and step["rows_out"] == 3 and step["rejected"] == 2
     assert step["native"]["sha256"] == manifest.sha256 and step["native"]["memory_space"] == "host"   # the evidence names the exact binary
+
+
+def test_manifest_candidate_is_derived_from_the_bytes_and_refuses_rpath(built):
+    from atalla.native import from_library
+
+    m = from_library(built["ok"], name="atalla-host-ref", abi=1, source_commit=COMMIT, memory_space="host")
+    assert m.sha256 == hashlib.sha256(built["ok"].read_bytes()).hexdigest() and set(loader.REQUIRED_SYMBOLS) == set(m.symbols)
+    assert load(built["ok"], (m,)).manifest == m                      # a derived candidate loads the very bytes it came from
+    with pytest.raises(ValueError, match="RPATH"):
+        from_library(built["rpath"], name="x", abi=1, source_commit=COMMIT, memory_space="host")
