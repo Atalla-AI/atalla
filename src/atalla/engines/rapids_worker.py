@@ -323,6 +323,54 @@ def op_dedupe_exact_cupy(workdir, request, cupy, cudf):
     return {"output": write_arrow(workdir, request, {"keep": mask}), "result": {"kept": int(mask.sum())}}
 
 
+# (wheel names to try, library file prefixes) in dependency order: nvJitLink before cuSPARSE/cuSOLVER, cuBLASLt before cuBLAS.
+NVIDIA_PRELOAD = (
+    (("nvidia-nvjitlink", "nvidia-nvjitlink-cu13"), ("libnvJitLink.so.",)),
+    (("nvidia-cublas", "nvidia-cublas-cu13"), ("libcublasLt.so.", "libcublas.so.")),
+    (("nvidia-cusparse", "nvidia-cusparse-cu13"), ("libcusparse.so.",)),
+    (("nvidia-cusolver", "nvidia-cusolver-cu13"), ("libcusolver.so.",)),
+    (("nvidia-curand", "nvidia-curand-cu13"), ("libcurand.so.",)),
+    (("nvidia-nccl-cu13",), ("libnccl.so.",)),
+)
+
+
+def preload_nvidia_libs():
+    """Open the NVIDIA wheel libraries cuVS needs by absolute path (ctypes) before cuVS is imported.
+
+    The cuVS wheels find cuBLAS/cuSOLVER/NCCL through an RPATH beside themselves (``$ORIGIN/../../nvidia/...``) or through ``LD_LIBRARY_PATH``.
+    On molab the base environment's site-packages (where those wheels already are) differs from the notebook environment's (where the cuVS wheels
+    are installed) and this worker deliberately does not inherit ``LD_LIBRARY_PATH``, so the lookup fails (``libnccl.so.2``/``libcublas.so.13``
+    not found). No environment variable and no search path is set; each library of an already installed wheel is opened with ctypes, the way PyTorch
+    preloads its NVIDIA libraries. Never fatal: the result is diagnostic."""
+    import ctypes
+    import importlib.metadata as metadata
+
+    result = {"loaded": [], "missing": [], "errors": []}
+    for names, prefixes in NVIDIA_PRELOAD:
+        files = None
+        for name in names:
+            try:
+                files = metadata.files(name)
+            except metadata.PackageNotFoundError:
+                files = None
+            if files:
+                break
+        if not files:
+            result["missing"].append(names[0])
+            continue
+        for prefix in prefixes:
+            match = next((Path(str(f.locate())) for f in files if f.name.startswith(prefix) and Path(str(f.locate())).is_file()), None)
+            if match is None:
+                result["missing"].append(prefix)
+                continue
+            try:
+                ctypes.CDLL(str(match), ctypes.RTLD_GLOBAL)
+                result["loaded"].append(match.name)
+            except OSError as error:
+                result["errors"].append(f"{match.name}: {error}"[:200])
+    return result
+
+
 def smoke(component, cupy, cudf):
     """One tiny synchronized operation per component; returns the description or raises."""
     if component == "cupy":
@@ -334,6 +382,7 @@ def smoke(component, cupy, cudf):
             raise WorkerError("OPERATION_ERROR", "cuDF smoke sum was wrong")
         return "cudf.Series.sum == 6"
     if component == "cuvs":
+        preload_nvidia_libs()
         try:
             from cuvs.neighbors import brute_force
         except ImportError as error:
@@ -479,10 +528,11 @@ def op_jaccard_pairs(workdir, request, cupy, cudf):
 
 
 def op_cuvs_search(workdir, request, cupy, cudf):
+    preload = preload_nvidia_libs()
     try:
         from cuvs.neighbors import brute_force
     except ImportError as error:
-        raise WorkerError("CUVS_NOT_INSTALLED", f"{type(error).__name__}: {error}") from None
+        raise WorkerError("CUVS_NOT_INSTALLED", f"{type(error).__name__}: {error} (NVIDIA library preload: {preload})") from None
     params = request["params"]
     k, metric, dimensions = int(params["k"]), params["metric"], int(params["dimensions"])
     if metric not in ("sqeuclidean", "inner_product") or not 0 < k <= MAX_K or not 0 < dimensions <= MAX_DIMENSIONS:
