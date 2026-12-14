@@ -147,6 +147,12 @@ class _Run:
         extra = {}
         if backend == "rapids-worker-gpu":
             (kept, dropped), extra = rapids.dedupe_exact(inputs["in"], params.columns, self.selector.worker)
+        elif backend == "native-sm120-gpu":
+            from ..native import ops as native_ops
+
+            provider = self.selector.native
+            kept, dropped = native_ops.dedupe_exact(inputs["in"], params.columns, provider.library, provider.memory)
+            extra = {"native": provider.identity()}   # the exact binary that produced this step's candidates
         else:
             engine = cudf if backend == "cudf-gpu" else tabular
             kept, dropped = engine.dedupe_exact(inputs["in"], params.columns)
