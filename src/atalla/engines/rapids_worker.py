@@ -460,12 +460,13 @@ def op_jaccard_pairs(workdir, request, cupy, cudf):
     frame = load_arrow(workdir, request)
     row = cupy.asarray(frame["row"].to_numpy().astype("int32"))
     codes = cupy.unique(cupy.asarray(frame["h"].to_numpy()), return_inverse=True)[1].astype("int32")
-    matrix = sparse.csr_matrix((cupy.ones(len(row), dtype="int32"), (row, codes)), shape=(rows, int(codes.max()) + 1))
+    # cupyx sparse supports only bool/float/complex data; float64 holds these small integer counts exactly (< 2**53).
+    matrix = sparse.csr_matrix((cupy.ones(len(row), dtype="float64"), (row, codes)), shape=(rows, int(codes.max()) + 1))
     matrix.sum_duplicates()
     matrix.data[:] = 1  # sets, not bags
     inter = sparse.triu((matrix @ matrix.T).tocsr(), k=1).tocoo()
-    sizes = cupy.asarray(matrix.sum(axis=1)).ravel().astype("int64")
-    i, j, shared = inter.row.astype("int64"), inter.col.astype("int64"), inter.data.astype("int64")
+    sizes = cupy.rint(cupy.asarray(matrix.sum(axis=1)).ravel()).astype("int64")
+    i, j, shared = inter.row.astype("int64"), inter.col.astype("int64"), cupy.rint(inter.data).astype("int64")
     union = sizes[i] + sizes[j] - shared
     keep = shared * denominator >= numerator * union  # exact integer comparison, no float division
     i, j, shared, union = i[keep], j[keep], shared[keep], union[keep]
