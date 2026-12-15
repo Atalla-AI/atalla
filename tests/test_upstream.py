@@ -373,3 +373,40 @@ def test_recovery_closes_only_what_the_current_scan_actually_resolved():
     assert any(k["number"] == 8 and "still present" in k["why"] for k in upstream.recovery_plan(issues, still, scan)["keep"])
     yanked = [{"number": 1, "title": "[compat] YANKED: numpy", "body": "<!-- atalla-fp:" + "a" * 20 + " -->"}]
     assert upstream.recovery_plan(yanked, [], {"packages": {"numpy": {"state": "OBSERVED"}}})["close"] == []
+
+
+def test_local_version_labels_are_private_or_local_never_removed_upstream():
+    """The first monitor run after the bounded-retrieval change opened BASELINE_VERSION_REMOVED for flash-attn-4 4.0.0b15+sm120patch1 and gdrive-fsspec 0.4.2.dev97+g...: a '+local' version cannot exist on PyPI."""
+    assert upstream.classify_origin({"installer": "pip"}, name="x", version="4.0.0b15+sm120patch1") == "private-or-local"
+    assert upstream.classify_origin({"installer": "pip"}, name="x", version="0.4.2.dev97+gb9d22694a") == "private-or-local"
+    assert upstream.classify_origin({"installer": "pip"}, name="x", version="4.0.0b15") == "public"
+    snap = snapshot(**{"flash-attn-4": "4.0.0b15+sm120patch1"})
+    scan = upstream.scan(snap, scope="full", client=client(Upstream()), nvidia=False, github=False)   # the public index has no such name at all
+    assert scan["packages"]["flash-attn-4"]["state"] == "PRIVATE_OR_LOCAL"
+
+
+def test_a_large_simple_index_uses_its_own_cap_and_a_compact_cache_entry():
+    up = Upstream()
+    up.add("pydantic-core", ["2.50.0", "2.50.1"])
+    seen = []
+    def spy(url, headers, timeout=20, max_bytes=0):
+        seen.append((url, max_bytes))
+        return up(url, headers)
+    cache = {}
+    upstream.scan_package(client(spy, cache=cache), "pydantic-core", "2.50.1")
+    assert dict(seen)["https://pypi.org/simple/pydantic-core/"] == upstream.SIMPLE_MAX_BYTES
+    assert all(m == upstream.MAX_BYTES for u, m in seen if "/simple/" not in u)
+    assert set(json.loads(cache["https://pypi.org/simple/pydantic-core/"]["text"])) == {"versions", "files"}   # no URLs or extra fields cached
+    old = upstream.recovery_plan([{"number": 16, "title": "[compat] BASELINE_VERSION_REMOVED: flash-attn-4", "body": "<!-- atalla-fp:" + "b" * 20 + " -->"}], [],
+                                 {"packages": {"flash-attn-4": {"state": "PRIVATE_OR_LOCAL", "origin": "private-or-local"}}})
+    assert [c["number"] for c in old["close"]] == [16]
+
+
+def test_a_local_build_of_a_published_name_is_not_reported_as_a_removed_baseline():
+    snap = snapshot(**{"flash-attn-4": "4.0.0b15+sm120patch1"})
+    up = Upstream()
+    up.add("flash-attn-4", ["0.0.1"])
+    before = upstream.scan(snap, scope="full", client=client(up), nvidia=False, github=False)
+    after = copy.deepcopy(before)
+    events = upstream.compare(before, after, snap)["events"]
+    assert not any(e["kind"] == "BASELINE_VERSION_REMOVED" for e in events)
