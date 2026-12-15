@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0a12 (candidate, unreleased)
+
+Added
+- `atalla.inference.VllmEngine` with a real `VllmBackend` for vLLM 0.25.1 (commit 752a3a50): private event-loop thread, streaming deltas, abort on
+  cancel, errors propagated, `token=False`, `trust_remote_code=False`, TP1/PP1. Its load path stays UNVERIFIED until an Atalla-qualified SM120 build
+  runs on the GPU; an injected backend is labelled MOCKED. `TransformersEngine` is unchanged and remains the reference backend.
+- Candidate only: nothing here is a release. a11 is unchanged.
+
 ## 0.1.0a11 (unreleased)
 
 0.1.0a10 was never released: its tag `v0.1.0-alpha.10` was pushed on a CI-green commit, but a first release attempt failed (the tag was not yet

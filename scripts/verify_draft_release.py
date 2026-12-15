@@ -1,6 +1,6 @@
 """Compare the assets of a (draft or published) GitHub release with the locally built SHA256SUMS before it is made public.
 
-    python3.13 scripts/verify_draft_release.py --tag v0.1.0-alpha.11 --repo Atalla-AI/atalla --dist dist
+    python3.13 scripts/verify_draft_release.py --tag v0.1.0-alpha.12 --repo Atalla-AI/atalla --dist dist
 
 Reads the release with the GitHub CLI (token from the environment), checks the exact asset name set, sizes, and sha256 (the API `digest` when it is
 present, otherwise by downloading the asset). Nothing is created, edited or deleted.
