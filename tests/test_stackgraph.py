@@ -77,3 +77,12 @@ def test_monitoring_reports_changes_and_new_conflicts():
     after_env = snap(numba=("0.59.0", []), torch=("2.11.0", []), triton=("3.6.0", []), **{"atalla-ai": ("0.1.0a12", ["numba>=0.60", "torch==2.11.0"])})
     d = sg.changed_nodes(before, sg.build({"base": after_env}))
     assert d["changed"] == ["base:numba 0.68.0 -> 0.59.0"] and len(d["new_conflicts"]) == 1 and d["resolved_conflicts"] == []
+
+
+def test_upstream_vllm_conflicts_with_the_molab_baseline_are_detected():
+    env = snap(numba=("0.65.0", ["llvmlite<0.48,>=0.47"]), llvmlite=("0.50.0", []), setuptools=("81.0.0", []), **{"apache-tvm-ffi": ("0.1.14.post1", []),
+               "nvidia-cutlass-dsl": ("4.4.2", [])})
+    env["distributions"].append({"name": "vllm", "version": "0.25.1", "requires_dist": ["numba==0.65.0", "setuptools<81.0.0,>=77.0.3", "apache-tvm-ffi==0.1.9",
+                                                                                      "nvidia-cutlass-dsl[cu13]==4.5.2"]})
+    got = {(c["requires"], c["state"]) for c in sg.build({"upstream": env})["conflicts"]}
+    assert got == {("llvmlite", "violated"), ("setuptools", "violated"), ("apache-tvm-ffi", "violated"), ("nvidia-cutlass-dsl", "violated")}
