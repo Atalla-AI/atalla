@@ -29,6 +29,7 @@ SCAN_SCHEMA = "atalla.upstream-scan/1"
 EVENTS_SCHEMA = "atalla.drift-events/1"
 HOSTS = ("pypi.org", "files.pythonhosted.org", "pypi.nvidia.com", "api.github.com")
 MAX_BYTES = 8 * 1024 * 1024
+SIMPLE_MAX_BYTES = 32 * 1024 * 1024   # the Simple index of a project with thousands of wheels (pydantic-core) exceeds 8 MiB; still a hard cap
 SIMPLE_ACCEPT = "application/vnd.pypi.simple.v1+json"
 OBSERVED_STATES = ("OBSERVED", "PARTIAL_METADATA", "STALE_CACHED")
 # states that mean "a public index has no usable answer for this name"; only the first is a monitoring problem
@@ -101,7 +102,7 @@ class Client:
         self.stats = {"requests": 0, "not_modified": 0, "cache_hits": 0, "stale_served": 0}
         self.stale: set[str] = set()   # urls answered from an older cached body because upstream failed
 
-    def get(self, url: str, *, accept: str = "application/json") -> bytes:
+    def get(self, url: str, *, accept: str = "application/json", max_bytes: int = MAX_BYTES, reduce=None) -> bytes:
         headers = {"Accept": accept}
         cached = self.cache.get(url)
         if cached and cached.get("etag"):
@@ -112,7 +113,7 @@ class Client:
             raise Unavailable("BUDGET_EXHAUSTED", "BUDGET")
         self.stats["requests"] += 1
         try:
-            status, response_headers, body = self.fetch(url, headers)
+            status, response_headers, body = self.fetch(url, headers, TIMEOUT_S, max_bytes)
         except Unavailable as error:
             if cached and error.code != "TOO_LARGE":
                 return self._stale(url, cached)
@@ -127,8 +128,10 @@ class Client:
                 return self._stale(url, cached)
             raise Unavailable(f"HTTP {status}", "HTTP")
         etag = {k.lower(): v for k, v in response_headers.items()}.get("etag")
-        self.cache[url] = {"etag": etag, "text": body.decode("utf-8", "replace")}
-        return body
+        # `reduce` keeps a compact derived body in the cache (the full Simple index carries URLs we never use)
+        kept = reduce(body) if reduce else body
+        self.cache[url] = {"etag": etag, "text": kept.decode("utf-8", "replace")}
+        return kept
 
     def _stale(self, url: str, cached: dict) -> bytes:
         self.stats["stale_served"] += 1
@@ -176,9 +179,16 @@ def stable_versions(releases: dict) -> list[str]:
     return sorted(out, key=Version)
 
 
+def _reduce_simple(body: bytes) -> bytes:
+    data = json.loads(body)
+    files = [{"filename": f.get("filename"), "hashes": {"sha256": (f.get("hashes") or {}).get("sha256")}, "yanked": f.get("yanked", False),
+              "upload-time": f.get("upload-time"), "requires-python": f.get("requires-python")} for f in data.get("files", [])]
+    return json.dumps({"versions": data.get("versions"), "files": files}, separators=(",", ":")).encode()
+
+
 def _simple_index(client: Client, name: str) -> tuple[list[str], dict[str, list[dict]]]:
     """Versions and per-version files from the PEP 691/700 Simple JSON API: filenames, hashes, yanked flags. No per-release metadata."""
-    data = json.loads(client.get(f"https://pypi.org/simple/{quote(canon(name))}/", accept=SIMPLE_ACCEPT))
+    data = json.loads(client.get(f"https://pypi.org/simple/{quote(canon(name))}/", accept=SIMPLE_ACCEPT, max_bytes=SIMPLE_MAX_BYTES, reduce=_reduce_simple))
     files: dict[str, list[dict]] = {}
     for f in data.get("files", []):
         filename = f.get("filename", "")
@@ -194,11 +204,16 @@ def _simple_index(client: Client, name: str) -> tuple[list[str], dict[str, list[
     return list(versions), files
 
 
-def classify_origin(record: dict | None, platform_managed: frozenset[str] = frozenset(), name: str = "") -> str:
+def classify_origin(record: dict | None, platform_managed: frozenset[str] = frozenset(), name: str = "", version: str | None = None) -> str:
     """Where a distribution came from, only from what was OBSERVED about it (installer, direct_url) or an explicit operator declaration.
     'public' means pip installed it from an index; it does not mean the name exists on PyPI."""
     if canon(name) in platform_managed:
         return "platform-managed"
+    try:
+        if version and Version(version).local:
+            return "private-or-local"      # a local version label ("+sm120patch1", "+gabc123") cannot be uploaded to a public index
+    except InvalidVersion:
+        pass
     scheme = (record or {}).get("direct_url_scheme")
     if scheme:
         return "private-or-local"          # installed from a file, VCS or URL: there is no index record to compare
@@ -327,7 +342,7 @@ def scan(snapshot: dict, *, scope: str, client: Client, nvidia: bool = True, git
               "baseline_fingerprint": snapshot.get("fingerprint"), "packages": {}, "nvidia": {}, "github": {}}
     for name in names:
         result["packages"][name] = scan_package(client, name, base_versions.get(name),
-                                                 origin=classify_origin(records.get(name), platform_managed, name))
+                                                 origin=classify_origin(records.get(name), platform_managed, name, base_versions.get(name)))
         if client.budget.used >= client.budget.limit:
             break
     unscanned = [n for n in names if n not in result["packages"] or result["packages"][n]["state"] == "BUDGET_EXHAUSTED"]
@@ -411,7 +426,7 @@ def compare(previous: dict | None, current: dict, snapshot: dict, *, now: dateti
                 events.append(event("REQUIRES_PYTHON_CHANGED", name, f"{before['requires_python']} -> {rel['requires_python']}", v, "warn"))
             if old_p and v not in old_rel and Version(v) > Version(old_p.get("latest_stable") or "0"):
                 events.append(event("NEW_RELEASE", name, f"new stable release {v} (released {rel['released']})", v))
-        if old_p and old_p["state"] in OBSERVED_STATES and now_p["baseline_version"] and now_p.get("baseline_published") is False:
+        if old_p and old_p["state"] in OBSERVED_STATES and now_p["baseline_version"] and now_p.get("baseline_published") is False and now_p.get("origin") not in ("private-or-local", "platform-managed"):
             events.append(event("BASELINE_VERSION_REMOVED", name, f"baseline {now_p['baseline_version']} no longer listed upstream", severity="warn"))
         for rel in now_p["releases"]:
             if rel["version"] != now_p["baseline_version"]:
@@ -463,7 +478,7 @@ def issue_plan(events: list[dict], existing_fingerprints: set[str], *, max_new: 
 _FP = re.compile(r"atalla-fp:([0-9a-f]{20})")
 _TITLE = re.compile(r"^\[compat\] ([A-Z_]+): (.+)$")
 # kinds whose cause can be re-checked from a scan alone; anything else needs a person
-RECOVERABLE = ("UPSTREAM_UNAVAILABLE", "PARTIAL_METADATA", "STALE_CACHED_OBSERVATION", "SCAN_INCOMPLETE")
+RECOVERABLE = ("UPSTREAM_UNAVAILABLE", "BASELINE_VERSION_REMOVED", "PARTIAL_METADATA", "STALE_CACHED_OBSERVATION", "SCAN_INCOMPLETE")
 
 
 def recovery_plan(open_issues: list[dict], events: list[dict], scan_result: dict) -> dict:
