@@ -206,7 +206,16 @@ def collect_live(*, with_gpu: bool = True, with_pip_check: bool = False) -> dict
         wheel = dist.read_text("WHEEL") or ""
         tags = sorted(line.split(":", 1)[1].strip() for line in wheel.splitlines() if line.startswith("Tag:")) or None
         raw_record = dist.read_text("RECORD")
-        record = {"name": key, "version": dist.version, "requires_dist": requires,
+        installer = (dist.read_text("INSTALLER") or "").strip().lower() or None
+        direct = dist.read_text("direct_url.json")
+        scheme = None
+        if direct:   # only the URL SCHEME is kept (file, git+https, https ...); paths and credentials never enter a snapshot
+            try:
+                url = str(json.loads(direct).get("url", ""))
+                scheme = url.split(":", 1)[0][:20] if ":" in url else "unknown"
+            except (ValueError, AttributeError):
+                scheme = "unparsable"
+        record = {"name": key, "version": dist.version, "installer": installer, "direct_url_scheme": scheme, "requires_dist": requires,
                   "provides_extra": sorted(dist.metadata.get_all("Provides-Extra") or []),
                   "metadata_digest": requires_digest(requires), "wheel_tags": tags,
                   "record_sha256": hashlib.sha256(raw_record.encode()).hexdigest() if raw_record else None}
