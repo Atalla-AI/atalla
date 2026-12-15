@@ -7,9 +7,10 @@ are imported lazily and only inside ``VllmEngine.load``.
 
 from .config import InferenceConfig
 from .engine import Engine, FakeInferenceEngine, VllmEngine, create_engine
+from .remote import RemoteConfig, RemoteProvider
 from .protocol import (ChatDelta, ChatRequest, ChatResponse, InferenceEvidence, ModelInfo,
                        RuntimeHealth, ToolApproval, ToolProposal)
 
 __all__ = ["InferenceConfig", "Engine", "FakeInferenceEngine", "VllmEngine", "create_engine",
            "ChatDelta", "ChatRequest", "ChatResponse", "InferenceEvidence", "ModelInfo",
-           "RuntimeHealth", "ToolApproval", "ToolProposal"]
+           "RuntimeHealth", "ToolApproval", "ToolProposal", "RemoteConfig", "RemoteProvider"]
