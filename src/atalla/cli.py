@@ -267,16 +267,21 @@ def serve_command(
     allow_origin: Annotated[Optional[list[str]], typer.Option(
         help="Extra browser origin, e.g. a dev server.")] = None,
     mock_chat: Annotated[bool, typer.Option("--mock-chat", help="Enable the MOCKED chat engine (fixed text, labeled MOCKED; for UI development only).")] = False,
+    chat_engine: Annotated[str, typer.Option("--chat-engine", help="none, mock or vllm. vllm loads the real vLLM engine (needs an SM 12.0 GPU and the Atalla vLLM build); a refusal leaves chat OFFLINE.")] = "none",
+    chat_model: Annotated[Optional[str], typer.Option("--chat-model", help="Allow-listed model id for --chat-engine vllm.")] = None,
 ):
     """Start the local API on 127.0.0.1 and print a one-time session link."""
+    from .exceptions import EngineUnavailableError
+    from .inference.engine import create_chat_engine
     from .runtime.local_api import create_server
 
     engine = None
-    if mock_chat:
-        from .inference import create_engine
-
-        engine = create_engine(mock=True)
-        typer.echo("chat: MOCKED engine enabled (not a model)")
+    try:
+        engine = create_chat_engine("mock" if mock_chat else chat_engine, chat_model)
+    except EngineUnavailableError as error:
+        typer.echo(f"chat: engine refused, chat stays OFFLINE: {error}")
+    if engine is not None:
+        typer.echo("chat: MOCKED engine enabled (not a model)" if (mock_chat or chat_engine == "mock") else "chat: real vLLM engine loaded (replies are UNVERIFIED until evidence)")
     server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()), chat_engine=engine)
     typer.echo(f"Atalla runtime on http://127.0.0.1:{port} (workspace {workspace})")
     if frontend:

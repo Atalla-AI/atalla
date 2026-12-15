@@ -152,3 +152,24 @@ def create_engine(config: InferenceConfig | None = None, mock: bool = False, bac
     if backend != "vllm":
         raise EngineUnavailableError(f"unknown backend {backend!r}")
     return VllmEngine(config)
+
+
+def create_chat_engine(kind: str | None, model_id: str | None = None, load: bool = True) -> Engine | None:
+    """Engine for the local runtime's chat transport. ``None``/"none" -> no engine (chat is OFFLINE); "mock" -> the MOCKED engine (fixed text, labelled MOCKED);
+    "vllm" -> the real :class:`VllmEngine` on the pinned, allow-listed model, loaded here so a refusal is reported at start and never mid-conversation.
+    A refusal raises ``EngineUnavailableError`` (the caller decides to continue OFFLINE); it never falls back to the mock engine."""
+    if kind in (None, "none"):
+        return None
+    if kind == "mock":
+        return FakeInferenceEngine()
+    if kind != "vllm":
+        raise EngineUnavailableError(f"unknown chat engine {kind!r} (none, mock or vllm)")
+    from . import models
+
+    model = model_id or sorted(models.allowed_models())[0]
+    if model not in models.allowed_models():
+        raise EngineUnavailableError("model is not on the Atalla allowlist")
+    engine = VllmEngine(InferenceConfig(model_id=model, revision=models.pinned_revision(model)))
+    if load:
+        engine.load()
+    return engine
