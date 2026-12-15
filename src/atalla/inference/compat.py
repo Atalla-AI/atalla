@@ -7,6 +7,19 @@ from importlib import metadata
 REQUIRED_SM = (12, 0)
 
 
+def measure() -> tuple[tuple[int, int] | None, str | None]:
+    """Measure the device and the torch CUDA runtime the process actually has (imports torch; initializes CUDA only on the GPU path).
+    Any failure is ``(None, None)``, which ``check`` turns into a refusal: a measurement that cannot be made is never a pass."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return None, None
+        return tuple(torch.cuda.get_device_capability(0)), torch.version.cuda
+    except Exception:  # no torch, no driver, no device: all mean "not measured"
+        return None, None
+
+
 def check(sm: tuple[int, int] | None = None, torch_cuda: str | None = None) -> dict:
     """Return ``{"ok": bool, "problems": [...]}``. ``sm``/``torch_cuda`` are injected by callers
     that measured them on the target GPU; unknown values are a problem, never a pass."""
