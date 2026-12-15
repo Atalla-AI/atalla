@@ -90,6 +90,8 @@ class VllmEngine:
 
     def load(self):
         if self._injected is None:
+            if self.sm is None and self.torch_cuda is None:
+                self.sm, self.torch_cuda = compat.measure()   # measured here, never assumed; unknown stays a refusal
             verdict = compat.check(self.sm, self.torch_cuda)
             if not verdict["ok"]:
                 raise EngineUnavailableError("inference refused: " + "; ".join(verdict["problems"]))
