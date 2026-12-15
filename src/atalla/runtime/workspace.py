@@ -1,17 +1,20 @@
 """Local project, dataset, pipeline and run storage inside one folder."""
 
+import hashlib
 import json
 import re
 import secrets
+import threading
 from pathlib import Path
 
 from ..artifacts.manifest import now
 from ..datasets.ingestion import FORMATS
-from ..exceptions import AtallaError, SecurityError
+from ..exceptions import AtallaError, ConflictError, SecurityError
 from ..security.paths import resolve_within
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$")
 IDENT = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SAVE_LOCK = threading.Lock()
 
 
 def _ident(value: str) -> str:
@@ -115,13 +118,41 @@ class Workspace:
     def pipelines(self) -> list[dict]:
         return [json.loads(f.read_text()) for f in sorted(self.path(".atalla/pipelines").glob("*.json"))]
 
-    def save_pipeline(self, spec: dict, layout: dict | None = None) -> dict:
+    def save_pipeline(self, spec: dict, layout: dict | None = None, expected_revision: int | None = None, request_id: str | None = None) -> dict:
+        """Save the next revision. ``expected_revision`` (optimistic concurrency) refuses a save made against a stale revision with ConflictError;
+        ``request_id`` makes a replay idempotent (the same id returns the revision it created and writes nothing). Every revision is kept in history."""
         identifier = _ident(spec.get("pipeline_id"))
-        previous = self._read(f".atalla/pipelines/{identifier}.json", {"revision": 0})
-        document = {"pipeline_id": identifier, "revision": previous["revision"] + 1,
-                    "updated_at": now(), "spec": spec, "layout": layout or {}}
-        self._write(f".atalla/pipelines/{identifier}.json", document)
-        return document
+        if request_id is not None:
+            _ident(request_id)
+        with _SAVE_LOCK:
+            previous = self._read(f".atalla/pipelines/{identifier}.json", {"revision": 0})
+            if request_id is not None:
+                for item in self._history_documents(identifier):
+                    if item.get("request_id") == request_id:
+                        return item
+            if expected_revision is not None and expected_revision != previous["revision"]:
+                raise ConflictError(f"stale revision: the pipeline is at revision {previous['revision']}, not {expected_revision}")
+            body = json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()
+            document = {"pipeline_id": identifier, "revision": previous["revision"] + 1, "parent_revision": previous["revision"] or None,
+                        "updated_at": now(), "spec": spec, "layout": layout or {}, "request_id": request_id, "spec_sha256": hashlib.sha256(body).hexdigest()}
+            self.path(f".atalla/pipeline-history/{identifier}").mkdir(parents=True, exist_ok=True)
+            self._write(f".atalla/pipeline-history/{identifier}/{document['revision']:06d}.json", document)
+            self._write(f".atalla/pipelines/{identifier}.json", document)
+            return document
+
+    def _history_documents(self, identifier: str) -> list[dict]:
+        folder = self.path(f".atalla/pipeline-history/{_ident(identifier)}")
+        return [json.loads(f.read_text()) for f in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+
+    def pipeline_history(self, identifier: str) -> list[dict]:
+        """Revisions, newest first, without the (large) spec bodies; use ``pipeline_revision`` for one spec."""
+        return [{k: d.get(k) for k in ("pipeline_id", "revision", "parent_revision", "updated_at", "request_id", "spec_sha256")} for d in reversed(self._history_documents(identifier))]
+
+    def pipeline_revision(self, identifier: str, revision: int) -> dict:
+        for item in self._history_documents(identifier):
+            if item["revision"] == revision:
+                return item
+        raise AtallaError("unknown revision")
 
     # runs, artifacts, review
     def runs(self) -> list[dict]:

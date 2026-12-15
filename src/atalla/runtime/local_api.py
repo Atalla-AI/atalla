@@ -20,7 +20,7 @@ from ..core import graph, planner
 from ..core.registry import OPERATIONS
 from ..datasets import ingestion, profiling
 from ..engines import duckdb_sql
-from ..exceptions import AtallaError, PipelineValidationError, SecurityError
+from ..exceptions import AtallaError, ConflictError, PipelineValidationError, SecurityError
 from ..integrations import marimo as marimo_export
 from ..quality.assess import assess
 from ..security.paths import resolve_within
@@ -152,9 +152,21 @@ class Runtime:
     def post_projects(self, body):
         return self.workspace.save_project(body)
 
+    def get_pipelines_history(self, query):
+        return self.workspace.pipeline_history(query["id"])
+
+    def get_pipelines_revision(self, query):
+        return self.workspace.pipeline_revision(query["id"], int(query["revision"]))
+
     def post_pipelines_save(self, body):
         graph.parse(body["spec"])
-        return self.workspace.save_pipeline(body["spec"], body.get("layout"))
+        expected = body.get("expected_revision")
+        if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int) or expected < 0):
+            raise AtallaError("expected_revision must be a non-negative integer")
+        request_id = body.get("request_id")
+        if request_id is not None and not isinstance(request_id, str):
+            raise AtallaError("request_id must be a string")
+        return self.workspace.save_pipeline(body["spec"], body.get("layout"), expected, request_id)
 
     def post_pipelines_validate(self, body):
         return {"valid": True, "order": graph.validate(graph.parse(body["spec"]))}
@@ -357,6 +369,8 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
                 self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(error), error.problems)
             except SecurityError as error:
                 self._error(HTTPStatus.FORBIDDEN, str(error))
+            except ConflictError as error:
+                self._error(HTTPStatus.CONFLICT, str(error))
             except AtallaError as error:
                 self._error(HTTPStatus.BAD_REQUEST, str(error))
             except (KeyError, TypeError, ValueError) as error:

@@ -25,5 +25,9 @@ class SecurityError(AtallaError):
     """An operation was refused by a security rule."""
 
 
+class ConflictError(AtallaError):
+    """The request was made against a revision that is no longer current."""
+
+
 class EngineUnavailableError(AtallaError):
     """The requested execution engine cannot be used."""
