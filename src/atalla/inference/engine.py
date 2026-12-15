@@ -1,5 +1,5 @@
 """Engines. ``FakeInferenceEngine`` is deterministic and labelled MOCKED; it can never report READY
-as a real backend. ``VllmEngine`` imports vLLM only inside ``load`` and refuses when gates fail."""
+as a real backend. ``VllmEngine`` imports vLLM only inside ``load`` (module ``vllm_backend``) and refuses when gates fail."""
 
 import threading
 from collections.abc import Iterator
@@ -66,39 +66,77 @@ class FakeInferenceEngine:
 
 
 class VllmEngine:
-    """Real backend. Not validated: refuses to load unless every compat gate passes."""
+    """Real vLLM backend. Refuses to load unless every gate passes; its replies are UNVERIFIED until a vLLM run has evidence.
 
-    def __init__(self, config: InferenceConfig, sm: tuple[int, int] | None = None,
-                 torch_cuda: str | None = None):
+    Gate order: platform (SM 12.0, Python 3.13, vllm+torch installed) -> Atalla model allowlist -> pinned revision -> backend. A backend injected
+    by a test replaces only the last step, skips the platform gate, and relabels every reply and the health as MOCKED."""
+
+    def __init__(self, config: InferenceConfig, sm: tuple[int, int] | None = None, torch_cuda: str | None = None, backend=None):
         self.config, self.sm, self.torch_cuda = config, sm, torch_cuda
-        self._llm = None
+        self._injected, self._backend = backend, None
+        self._cancelled: set[str] = set()
+        self._lock = threading.Lock()
+        self._busy = threading.Lock()
+
+    @property
+    def _label(self) -> str:
+        return "MOCKED" if self._injected is not None else "UNVERIFIED"
 
     def health(self) -> RuntimeHealth:
-        if self._llm is None:
+        if self._backend is None:
             return RuntimeHealth(state="OFFLINE", provenance="UNVERIFIED", detail="model not loaded")
-        return RuntimeHealth(state="READY", provenance="UNVERIFIED", backend="vllm")
+        detail = "MOCKED backend injected by a test" if self._injected is not None else "vLLM backend: not yet run on a GPU"
+        return RuntimeHealth(state="READY", provenance=self._label, backend="vllm", detail=detail)
 
     def load(self):
-        verdict = compat.check(self.sm, self.torch_cuda)
-        if not verdict["ok"]:
-            raise EngineUnavailableError("inference refused: " + "; ".join(verdict["problems"]))
-        from vllm import LLM  # lazy: the only place a heavy runtime is imported
+        if self._injected is None:
+            verdict = compat.check(self.sm, self.torch_cuda)
+            if not verdict["ok"]:
+                raise EngineUnavailableError("inference refused: " + "; ".join(verdict["problems"]))
+        from . import models
 
-        c = self.config
-        self._llm = LLM(model=c.model_id, revision=c.revision, dtype=c.dtype,
-                        max_model_len=c.max_model_len, gpu_memory_utilization=c.gpu_memory_utilization,
-                        max_num_seqs=c.max_num_seqs, trust_remote_code=False, enforce_eager=c.enforce_eager)
+        if self.config.model_id not in models.allowed_models():
+            raise EngineUnavailableError("model is not on the Atalla allowlist")
+        if self.config.revision != models.pinned_revision(self.config.model_id):
+            raise EngineUnavailableError("revision differs from the pinned, evidence-backed revision")
+        if self._injected is not None:
+            self._backend = self._injected
+        elif self._backend is None:
+            try:
+                from .vllm_backend import VllmBackend  # lazy: the only place a heavy runtime is imported
+
+                self._backend = VllmBackend(self.config)
+            except ImportError as error:
+                raise EngineUnavailableError(f"a required package is missing: {error.name}") from None
+
+    def was_cancelled(self, request_id: str) -> bool:
+        with self._lock:
+            return request_id in self._cancelled
 
     def stream(self, request: ChatRequest) -> Iterator[ChatDelta]:
-        if self._llm is None:
+        if self._backend is None:
             raise EngineUnavailableError("model not loaded")
-        raise EngineUnavailableError("streaming not implemented until live evidence exists")
+        if request.model_id != self.config.model_id:
+            raise EngineUnavailableError("request model differs from the loaded model")
+        if not self._busy.acquire(blocking=False):
+            raise EngineUnavailableError("the engine serves one generation at a time")
+        try:
+            messages = [{"role": m.role, "content": m.content} for m in request.messages]
+            pieces = self._backend.generate_stream(messages, request.max_tokens, request.temperature, lambda: self.was_cancelled(request.request_id))
+            for index, piece in enumerate(pieces):
+                if piece:
+                    yield ChatDelta(request_id=request.request_id, index=index, text=piece, provenance=self._label)
+        finally:
+            self._busy.release()
 
     def cancel(self, request_id: str) -> None:
-        raise EngineUnavailableError("cancellation not implemented until live evidence exists")
+        with self._lock:
+            self._cancelled.add(request_id)
 
     def close(self) -> None:
-        self._llm = None
+        if self._backend is not None:
+            self._backend.close()
+        self._backend = None
 
 
 def create_engine(config: InferenceConfig | None = None, mock: bool = False, backend: str = "vllm") -> Engine:
