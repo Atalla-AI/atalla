@@ -105,3 +105,27 @@ def test_projects_and_pipeline_revisions(api):
     spec = spec_for()
     assert api("/api/pipelines/save", {"spec": spec, "layout": {"load": [1, 2]}})[1]["revision"] == 1
     assert api("/api/pipelines/save", {"spec": spec})[1]["revision"] == 2
+
+
+def test_pipeline_revisions_are_versioned_idempotent_and_refuse_stale_saves(api):
+    spec = spec_for()
+    first = api("/api/pipelines/save", {"spec": spec, "expected_revision": 0, "request_id": "sug-0001"})
+    assert first[0] == 200 and first[1]["revision"] == 1 and len(first[1]["spec_sha256"]) == 64
+    replay = api("/api/pipelines/save", {"spec": spec, "expected_revision": 0, "request_id": "sug-0001"})
+    assert replay[0] == 200 and replay[1]["revision"] == 1  # a replay writes nothing and does not conflict
+    second = api("/api/pipelines/save", {"spec": spec, "expected_revision": 1, "request_id": "sug-0002"})
+    assert second[1]["revision"] == 2 and second[1]["parent_revision"] == 1
+    stale = api("/api/pipelines/save", {"spec": spec, "expected_revision": 1, "request_id": "sug-0003"})
+    assert stale[0] == 409 and "stale revision" in stale[1]["error"]
+    assert [h["revision"] for h in api(f"/api/pipelines/history?id={spec['pipeline_id']}")[1]] == [2, 1]
+    assert api(f"/api/pipelines/revision?id={spec['pipeline_id']}&revision=1")[1]["spec"] == spec
+    assert api(f"/api/pipelines/revision?id={spec['pipeline_id']}&revision=9")[0] == 400
+    for bad in ({"expected_revision": -1}, {"expected_revision": True}, {"expected_revision": "1"}, {"request_id": 5}, {"request_id": "../x"}):
+        assert api("/api/pipelines/save", {"spec": spec, **bad})[0] in (400, 403)
+    assert api("/api/pipelines/history?id=..%2Fx")[0] in (400, 403)
+
+
+def test_pipeline_save_without_new_fields_keeps_the_old_behaviour(api):
+    spec = spec_for()
+    assert api("/api/pipelines/save", {"spec": spec})[1]["revision"] == 1
+    assert api("/api/pipelines/save", {"spec": spec})[1]["revision"] == 2
