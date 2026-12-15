@@ -159,7 +159,7 @@ class Runtime:
         return self.workspace.pipeline_revision(query["id"], int(query["revision"]))
 
     def post_pipelines_save(self, body):
-        graph.parse(body["spec"])
+        graph.check_safety(graph.parse(body["spec"]))
         expected = body.get("expected_revision")
         if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int) or expected < 0):
             raise AtallaError("expected_revision must be a non-negative integer")

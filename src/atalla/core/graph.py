@@ -25,6 +25,20 @@ def _relative(path: str) -> bool:
     return bool(path) and not pure.is_absolute() and ".." not in pure.parts and "\\" not in path
 
 
+def check_safety(spec: PipelineSpec) -> None:
+    """The part of validation that must hold even for a saved DRAFT: no path leaves the workspace and no unknown rule is stored.
+    (Full validation, including connections, still happens before a plan or run.)"""
+    problems = [f"dataset {d.id!r}: path must be relative, inside the workspace" for d in spec.datasets if not _relative(d.path)]
+    problems += [f"unknown validation rule {r.rule!r}" for r in spec.validation_rules if r.rule not in RULES]
+    for node in spec.nodes:
+        for key in ("path", "vault_path"):
+            value = node.params.get(key) if isinstance(node.params, dict) else None
+            if value and not (isinstance(value, str) and _relative(value)):
+                problems.append(f"{node.id}: {key} must be relative, inside the workspace")
+    if problems:
+        raise PipelineValidationError(problems)
+
+
 def topological_order(spec: PipelineSpec) -> list[str]:
     """Kahn's algorithm; ties break by node id so the order is stable."""
     waiting = {n.id: 0 for n in spec.nodes}

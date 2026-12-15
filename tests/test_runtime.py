@@ -129,3 +129,11 @@ def test_pipeline_save_without_new_fields_keeps_the_old_behaviour(api):
     spec = spec_for()
     assert api("/api/pipelines/save", {"spec": spec})[1]["revision"] == 1
     assert api("/api/pipelines/save", {"spec": spec})[1]["revision"] == 2
+
+
+def test_saving_a_pipeline_refuses_paths_outside_the_workspace_and_unknown_rules(api):
+    base = spec_for()
+    bad_dataset = {**base, "datasets": [{**base["datasets"][0], "path": "../../etc/passwd"}]}
+    assert api("/api/pipelines/save", {"spec": bad_dataset})[0] == 422
+    assert api("/api/pipelines/save", {"spec": {**base, "validation_rules": [{"column": "a", "rule": "drop_table"}]}})[0] == 422
+    assert api("/api/pipelines/history?id=" + base["pipeline_id"])[1] == []   # nothing was stored
