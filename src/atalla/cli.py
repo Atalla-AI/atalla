@@ -418,13 +418,14 @@ def env_scan(snapshot: Path, output: Annotated[Path, typer.Option("--output", "-
              cache: Annotated[Optional[Path], typer.Option("--cache", help="ETag cache file (read and written).")] = None,
              max_requests: Annotated[int, typer.Option("--max-requests")] = 1500,
              no_nvidia: Annotated[bool, typer.Option("--no-nvidia")] = False,
-             no_github: Annotated[bool, typer.Option("--no-github")] = False):
+             no_github: Annotated[bool, typer.Option("--no-github")] = False,
+             platform_managed: Annotated[Optional[list[str]], typer.Option("--platform-managed", help="Distribution known to be installed by the platform, not from a public index. Declare only what was verified from installed metadata.")] = None):
     """Read upstream package metadata (PyPI, NVIDIA index, GitHub releases). Never installs. Exit 1 if the scan is incomplete."""
     from .compatibility import commands
 
     if scope not in ("critical", "full"):
         raise PipelineValidationError(["scope must be critical or full"])
-    _env_done(commands.scan(snapshot, scope, cache, output, max_requests, not no_nvidia, not no_github))
+    _env_done(commands.scan(snapshot, scope, cache, output, max_requests, not no_nvidia, not no_github, tuple(platform_managed or ())))
 
 
 @command(env_app, "drift")
@@ -434,6 +435,14 @@ def env_drift(current: Path, snapshot: Path, output: Annotated[Path, typer.Optio
     from .compatibility import commands
 
     _env_done(commands.drift(previous, current, snapshot, output))
+
+
+@command(env_app, "recover")
+def env_recover(open_issues: Path, events: Path, scan: Path):
+    """Plan which open automated issues the current scan resolves (JSON list of {number,title,body}). Does not close anything."""
+    from .compatibility import commands
+
+    _env_done(commands.recover(open_issues, events, scan))
 
 
 @command(env_app, "issues")

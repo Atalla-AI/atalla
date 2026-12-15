@@ -18,7 +18,7 @@ from html.parser import HTMLParser
 from urllib.parse import quote, urljoin, urlsplit
 
 from packaging.requirements import InvalidRequirement, Requirement
-from packaging.utils import InvalidWheelFilename, parse_wheel_filename
+from packaging.utils import InvalidSdistFilename, InvalidWheelFilename, parse_sdist_filename, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
 
 from .inventory import canon, requires_digest
@@ -29,6 +29,10 @@ SCAN_SCHEMA = "atalla.upstream-scan/1"
 EVENTS_SCHEMA = "atalla.drift-events/1"
 HOSTS = ("pypi.org", "files.pythonhosted.org", "pypi.nvidia.com", "api.github.com")
 MAX_BYTES = 8 * 1024 * 1024
+SIMPLE_ACCEPT = "application/vnd.pypi.simple.v1+json"
+OBSERVED_STATES = ("OBSERVED", "PARTIAL_METADATA", "STALE_CACHED")
+# states that mean "a public index has no usable answer for this name"; only the first is a monitoring problem
+QUIET_STATES = ("PLATFORM_MANAGED", "PRIVATE_OR_LOCAL", "PUBLIC_UNAVAILABLE_ORIGIN_UNKNOWN")
 TIMEOUT_S = 20
 
 CRITICAL = ("marimo", "duckdb", "polars", "polars-runtime-32", "pyarrow", "numpy", "pandas", "torch", "jax", "jaxlib", "numba", "llvmlite",
@@ -44,6 +48,10 @@ NVIDIA_PACKAGES = ("cudf-cu13", "cudf-polars-cu13", "dask-cudf-cu13", "rmm-cu13"
 
 class Unavailable(Exception):
     """Upstream could not be read; carries a sanitised reason."""
+
+    def __init__(self, reason: str, code: str | None = None):
+        super().__init__(reason)
+        self.code = code or reason
 
 
 def default_fetch(url: str, headers: dict, timeout: int = TIMEOUT_S, max_bytes: int = MAX_BYTES):
@@ -65,7 +73,7 @@ def default_fetch(url: str, headers: dict, timeout: int = TIMEOUT_S, max_bytes: 
         with opener.open(request, timeout=timeout) as response:  # noqa: S310
             body = response.read(max_bytes + 1)
             if len(body) > max_bytes:
-                raise Unavailable("response too large")
+                raise Unavailable("response too large", "TOO_LARGE")
             return response.status, dict(response.headers), body
     except urllib.error.HTTPError as error:
         if error.code == 304:
@@ -90,7 +98,8 @@ class Client:
     """Cached, budgeted, conditional GET. `cache` maps url -> {etag, body_sha256, text}; persisted by the caller."""
     def __init__(self, fetch=default_fetch, cache: dict | None = None, budget: Budget | None = None, token: str | None = None):
         self.fetch, self.cache, self.budget, self.token = fetch, {} if cache is None else cache, budget or Budget(1500), token
-        self.stats = {"requests": 0, "not_modified": 0, "cache_hits": 0}
+        self.stats = {"requests": 0, "not_modified": 0, "cache_hits": 0, "stale_served": 0}
+        self.stale: set[str] = set()   # urls answered from an older cached body because upstream failed
 
     def get(self, url: str, *, accept: str = "application/json") -> bytes:
         headers = {"Accept": accept}
@@ -100,19 +109,31 @@ class Client:
         if self.token and urlsplit(url).hostname == "api.github.com":
             headers["Authorization"] = f"Bearer {self.token}"  # only ever sent to the GitHub API
         if not self.budget.take():
-            raise Unavailable("BUDGET_EXHAUSTED")
+            raise Unavailable("BUDGET_EXHAUSTED", "BUDGET")
         self.stats["requests"] += 1
-        status, response_headers, body = self.fetch(url, headers)
+        try:
+            status, response_headers, body = self.fetch(url, headers)
+        except Unavailable as error:
+            if cached and error.code != "TOO_LARGE":
+                return self._stale(url, cached)
+            raise
         if status == 304 and cached:
             self.stats["not_modified"] += 1
             return cached["text"].encode()
         if status == 404:
-            raise Unavailable("NOT_FOUND")
+            raise Unavailable("NOT_FOUND", "NOT_FOUND")
         if status != 200:
-            raise Unavailable(f"HTTP {status}")
+            if cached and (status == 429 or status >= 500):
+                return self._stale(url, cached)
+            raise Unavailable(f"HTTP {status}", "HTTP")
         etag = {k.lower(): v for k, v in response_headers.items()}.get("etag")
         self.cache[url] = {"etag": etag, "text": body.decode("utf-8", "replace")}
         return body
+
+    def _stale(self, url: str, cached: dict) -> bytes:
+        self.stats["stale_served"] += 1
+        self.stale.add(url)
+        return cached["text"].encode()
 
 
 def _cuda_suffix(name: str, requires: list[str] | None) -> str | None:
@@ -155,30 +176,94 @@ def stable_versions(releases: dict) -> list[str]:
     return sorted(out, key=Version)
 
 
-def scan_package(client: Client, name: str, baseline_version: str | None, *, keep_latest: int = 2) -> dict:
-    """Observe the baseline version and the newest stable releases (bounded: at most keep_latest + 2 requests per package)."""
-    url = f"https://pypi.org/pypi/{quote(canon(name))}/json"
+def _simple_index(client: Client, name: str) -> tuple[list[str], dict[str, list[dict]]]:
+    """Versions and per-version files from the PEP 691/700 Simple JSON API: filenames, hashes, yanked flags. No per-release metadata."""
+    data = json.loads(client.get(f"https://pypi.org/simple/{quote(canon(name))}/", accept=SIMPLE_ACCEPT))
+    files: dict[str, list[dict]] = {}
+    for f in data.get("files", []):
+        filename = f.get("filename", "")
+        version = None
+        try:
+            version = str(parse_wheel_filename(filename)[1]) if filename.endswith(".whl") else str(parse_sdist_filename(filename)[1])
+        except (InvalidWheelFilename, InvalidSdistFilename):
+            continue
+        files.setdefault(version, []).append({"filename": filename, "packagetype": "bdist_wheel" if filename.endswith(".whl") else "sdist",
+                                              "digests": {"sha256": (f.get("hashes") or {}).get("sha256")}, "yanked": bool(f.get("yanked")),
+                                              "upload_time_iso_8601": f.get("upload-time"), "requires_python": f.get("requires-python")})
+    versions = data.get("versions") or sorted(files)
+    return list(versions), files
+
+
+def classify_origin(record: dict | None, platform_managed: frozenset[str] = frozenset(), name: str = "") -> str:
+    """Where a distribution came from, only from what was OBSERVED about it (installer, direct_url) or an explicit operator declaration.
+    'public' means pip installed it from an index; it does not mean the name exists on PyPI."""
+    if canon(name) in platform_managed:
+        return "platform-managed"
+    scheme = (record or {}).get("direct_url_scheme")
+    if scheme:
+        return "private-or-local"          # installed from a file, VCS or URL: there is no index record to compare
+    if (record or {}).get("installer") in ("pip", "uv"):
+        return "public"
+    return "unknown"
+
+
+def _quiet(name: str, baseline_version: str | None, origin: str, reason: str) -> dict:
+    state = {"platform-managed": "PLATFORM_MANAGED", "private-or-local": "PRIVATE_OR_LOCAL"}.get(origin, "PUBLIC_UNAVAILABLE_ORIGIN_UNKNOWN")
+    return {"name": canon(name), "baseline_version": baseline_version, "state": state, "origin": origin, "reason": reason,
+            "note": "a public-index 404 says nothing about compatibility of a distribution that was not installed from that index"}
+
+
+def scan_package(client: Client, name: str, baseline_version: str | None, *, keep_latest: int = 2, origin: str = "unknown") -> dict:
+    """Observe the baseline version and the newest stable releases without ever fetching the project-level JSON (it carries every historical file and
+    exceeds any sensible cap for projects like regex, grpcio, pydantic-core and aiohttp). Requests per package: 1 Simple index + at most keep_latest + 1
+    exact-version documents, each under the response cap."""
+    canonical = canon(name)
+    base = {"name": canonical, "baseline_version": baseline_version, "origin": origin}
+    index_url = f"https://pypi.org/simple/{quote(canonical)}/"
+    partial_reason = None
+    versions: list[str] = []
+    files: dict[str, list[dict]] = {}
     try:
-        project = json.loads(client.get(url))
+        versions, files = _simple_index(client, canonical)
     except Unavailable as error:
-        return {"name": canon(name), "baseline_version": baseline_version, "state": "UPSTREAM_UNAVAILABLE", "reason": str(error)}
+        if error.code == "NOT_FOUND":
+            if origin in ("platform-managed", "private-or-local", "unknown"):
+                return _quiet(name, baseline_version, origin, "NOT_FOUND on the public index")
+            return base | {"state": "UPSTREAM_UNAVAILABLE", "reason": "NOT_FOUND"}   # installed from the index but not listed: a real finding
+        if error.code == "BUDGET":
+            return base | {"state": "BUDGET_EXHAUSTED", "reason": "request budget exhausted"}
+        if error.code == "TOO_LARGE" and baseline_version:
+            partial_reason = "the version index exceeded the response cap; only the baseline version was observed"
+        else:
+            return base | {"state": "UPSTREAM_UNAVAILABLE", "reason": str(error)}
     except json.JSONDecodeError:
-        return {"name": canon(name), "baseline_version": baseline_version, "state": "UPSTREAM_UNAVAILABLE", "reason": "malformed JSON"}
-    releases = project.get("releases", {})
-    wanted = stable_versions(releases)[-keep_latest:]
-    if baseline_version and baseline_version in releases and baseline_version not in wanted:
+        return base | {"state": "UPSTREAM_UNAVAILABLE", "reason": "malformed JSON"}
+    stable = stable_versions({v: None for v in versions})
+    wanted = stable[-keep_latest:]
+    known_baseline = bool(baseline_version and baseline_version in versions)
+    if baseline_version and (known_baseline or partial_reason) and baseline_version not in wanted:
         wanted = [baseline_version] + wanted
     observed, errors = [], {}
     for version in wanted:
         try:
-            vjson = json.loads(client.get(f"https://pypi.org/pypi/{quote(canon(name))}/{quote(version)}/json"))
+            vjson = json.loads(client.get(f"https://pypi.org/pypi/{quote(canonical)}/{quote(version)}/json"))
         except (Unavailable, json.JSONDecodeError) as error:
             errors[version] = sanitize(str(error), 120)
             continue
-        observed.append(observe_release(canon(name), version, vjson, releases.get(version, [])))
-    return {"name": canon(name), "baseline_version": baseline_version, "state": "OBSERVED" if observed else "UPSTREAM_UNAVAILABLE",
-            "latest_stable": wanted[-1] if wanted else None, "baseline_published": bool(baseline_version and baseline_version in releases),
-            "releases": observed, "errors": errors, "source": {"index": "pypi.org", "url": url}}
+        observed.append(observe_release(canonical, version, vjson, files.get(version) or vjson.get("urls", [])))
+    if not observed:
+        return base | {"state": "BUDGET_EXHAUSTED" if any("BUDGET" in e for e in errors.values()) else "UPSTREAM_UNAVAILABLE",
+                       "reason": partial_reason or "no release could be read", "errors": errors}
+    stale = any(u in client.stale for u in [index_url] + [f"https://pypi.org/pypi/{quote(canonical)}/{quote(v)}/json" for v in wanted])
+    state = "PARTIAL_METADATA" if (partial_reason or errors) else ("STALE_CACHED" if stale else "OBSERVED")
+    result = base | {"state": state, "latest_stable": stable[-1] if stable else (wanted[-1] if wanted else None),
+                     "baseline_published": known_baseline if versions else None, "releases": observed, "errors": errors,
+                     "source": {"index": "pypi.org", "url": index_url, "strategy": "simple-index + exact-version"}}
+    if partial_reason:
+        result["partial_reason"] = partial_reason
+    if stale:
+        result["stale"] = True
+    return result
 
 
 class _Links(HTMLParser):
@@ -232,16 +317,20 @@ def select_names(snapshot: dict, scope: str) -> list[str]:
     return [n for n in CRITICAL if n in names or n.startswith(("cu", "rmm", "libcu", "pylib", "nvidia", "atalla"))]
 
 
-def scan(snapshot: dict, *, scope: str, client: Client, nvidia: bool = True, github: bool = True, now: datetime | None = None) -> dict:
+def scan(snapshot: dict, *, scope: str, client: Client, nvidia: bool = True, github: bool = True, now: datetime | None = None,
+         platform_managed: frozenset[str] | set[str] = frozenset()) -> dict:
+    platform_managed = frozenset(canon(n) for n in platform_managed)
+    records = {canon(d["name"]): d for d in snapshot["distributions"]}
     base_versions = {canon(d["name"]): d["version"] for d in snapshot["distributions"]}
     names = select_names(snapshot, scope)
     result = {"schema": SCAN_SCHEMA, "generated": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "scope": scope,
               "baseline_fingerprint": snapshot.get("fingerprint"), "packages": {}, "nvidia": {}, "github": {}}
     for name in names:
-        result["packages"][name] = scan_package(client, name, base_versions.get(name))
+        result["packages"][name] = scan_package(client, name, base_versions.get(name),
+                                                 origin=classify_origin(records.get(name), platform_managed, name))
         if client.budget.used >= client.budget.limit:
             break
-    unscanned = [n for n in names if n not in result["packages"]]
+    unscanned = [n for n in names if n not in result["packages"] or result["packages"][n]["state"] == "BUDGET_EXHAUSTED"]
     if nvidia and scope in ("critical", "full"):
         for name in NVIDIA_PACKAGES:
             if client.budget.used >= client.budget.limit:
@@ -291,9 +380,20 @@ def compare(previous: dict | None, current: dict, snapshot: dict, *, now: dateti
         events.append(event("SCAN_INCOMPLETE", "scanner", f"{len(current['coverage']['unscanned_budget'])} package(s) not scanned (request budget)", severity="warn"))
     prev_pkgs = (previous or {}).get("packages", {})
     for name, now_p in sorted(current["packages"].items()):
-        if now_p["state"] != "OBSERVED":
+        state = now_p["state"]
+        if state in QUIET_STATES:
+            events.append(event("ORIGIN_NOT_PUBLIC" if state != "PUBLIC_UNAVAILABLE_ORIGIN_UNKNOWN" else "PUBLIC_UNAVAILABLE_ORIGIN_UNKNOWN", name,
+                                f"{state}: {now_p.get('reason', '')}; no public-index comparison is possible", severity="info"))
+            continue
+        if state == "BUDGET_EXHAUSTED":
+            continue   # already reported once as SCAN_INCOMPLETE; a per-package duplicate would be noise
+        if state not in OBSERVED_STATES:
             events.append(event("UPSTREAM_UNAVAILABLE", name, now_p.get("reason", "unknown"), severity="warn"))
             continue
+        if state == "PARTIAL_METADATA":
+            events.append(event("PARTIAL_METADATA", name, now_p.get("partial_reason") or f"{len(now_p.get('errors', {}))} release document(s) unreadable", severity="info"))
+        if state == "STALE_CACHED":
+            events.append(event("STALE_CACHED_OBSERVATION", name, "answered from an older cached response because upstream failed", severity="info"))
         old_p = prev_pkgs.get(name)
         old_rel = {r["version"]: r for r in (old_p or {}).get("releases", [])}
         for rel in now_p["releases"]:
@@ -311,7 +411,7 @@ def compare(previous: dict | None, current: dict, snapshot: dict, *, now: dateti
                 events.append(event("REQUIRES_PYTHON_CHANGED", name, f"{before['requires_python']} -> {rel['requires_python']}", v, "warn"))
             if old_p and v not in old_rel and Version(v) > Version(old_p.get("latest_stable") or "0"):
                 events.append(event("NEW_RELEASE", name, f"new stable release {v} (released {rel['released']})", v))
-        if old_p and old_p["state"] == "OBSERVED" and now_p["baseline_version"] and not now_p.get("baseline_published", True):
+        if old_p and old_p["state"] in OBSERVED_STATES and now_p["baseline_version"] and now_p.get("baseline_published") is False:
             events.append(event("BASELINE_VERSION_REMOVED", name, f"baseline {now_p['baseline_version']} no longer listed upstream", severity="warn"))
         for rel in now_p["releases"]:
             if rel["version"] != now_p["baseline_version"]:
@@ -358,3 +458,35 @@ def issue_plan(events: list[dict], existing_fingerprints: set[str], *, max_new: 
                      "labels": ["compatibility", "automated"], "fingerprint": e["fingerprint"]} for e in fresh],
             "suppressed_duplicates": len([e for e in events if e["fingerprint"] in existing_fingerprints]),
             "deferred_over_budget": max(0, len(candidates) - max_new)}
+
+
+_FP = re.compile(r"atalla-fp:([0-9a-f]{20})")
+_TITLE = re.compile(r"^\[compat\] ([A-Z_]+): (.+)$")
+# kinds whose cause can be re-checked from a scan alone; anything else needs a person
+RECOVERABLE = ("UPSTREAM_UNAVAILABLE", "PARTIAL_METADATA", "STALE_CACHED_OBSERVATION", "SCAN_INCOMPLETE")
+
+
+def recovery_plan(open_issues: list[dict], events: list[dict], scan_result: dict) -> dict:
+    """Which open automated issues are resolved by the CURRENT scan, with the evidence. Close only when: the fingerprint is no longer emitted AND the
+    package was actually read this time (observed, or classified as a non-public origin). A package that was not scanned (budget) keeps its issue.
+    Nothing here closes anything; the caller applies `close` and writes the reason into the issue."""
+    live = {e["fingerprint"] for e in events}
+    close, keep = [], []
+    for issue in open_issues:
+        match, title = _FP.search(issue.get("body") or ""), _TITLE.match(issue.get("title") or "")
+        if not match or not title:
+            keep.append({"number": issue.get("number"), "why": "not an automated compatibility issue (no fingerprint/title)"})
+            continue
+        fp, kind, package = match.group(1), title.group(1), title.group(2)
+        entry = scan_result.get("packages", {}).get(package)
+        if fp in live:
+            keep.append({"number": issue.get("number"), "why": "the same finding is still present"})
+        elif kind not in RECOVERABLE:
+            keep.append({"number": issue.get("number"), "why": f"{kind} needs a person to review"})
+        elif entry is None or entry["state"] in ("BUDGET_EXHAUSTED", "UPSTREAM_UNAVAILABLE"):
+            keep.append({"number": issue.get("number"), "why": "the package was not successfully read in the current scan"})
+        else:
+            close.append({"number": issue.get("number"), "fingerprint": fp, "package": package,
+                          "evidence": f"current scan state {entry['state']}" + (f" ({entry.get('origin')})" if entry.get("origin") else ""),
+                          "scan_generated": scan_result.get("generated")})
+    return {"close": close, "keep": keep}

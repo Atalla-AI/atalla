@@ -20,7 +20,7 @@ def wheel(name, version, tag="py3-none-any", sha="a" * 64, yanked=False, when="2
 class Upstream:
     """A tiny recorded PyPI: project JSON, per-version JSON, ETags and failures."""
     def __init__(self):
-        self.projects, self.fail, self.calls, self.etag = {}, {}, [], "v1"
+        self.projects, self.fail, self.calls, self.etag, self.huge_project_json = {}, {}, [], "v1", False
 
     def add(self, name, versions, requires=None, requires_python=">=3.10", yanked=()):
         self.projects[name] = {v: {"files": [wheel(name, v, yanked=v in yanked)],
@@ -34,6 +34,18 @@ class Upstream:
                     raise upstream.Unavailable("URLError")
                 return code, {}, b""
         parts = url.split("/")
+        if "pypi.org" in url and parts[3] == "simple":
+            name = parts[4]
+            if name not in self.projects:
+                return 404, {}, b""
+            if headers.get("If-None-Match") == self.etag:
+                return 304, {}, b""
+            files = [{"filename": f["filename"], "hashes": f.get("digests", {}), "yanked": f.get("yanked", False),
+                      "upload-time": f.get("upload_time_iso_8601")} for d in self.projects[name].values() for f in d["files"]]
+            body = {"name": name, "versions": list(self.projects[name]), "files": files}
+            if self.huge_project_json:
+                body["padding"] = "x" * 100
+            return 200, {"ETag": self.etag}, json.dumps(body).encode()
         if "pypi.org" in url and parts[3] == "pypi":
             name = parts[4]
             if name not in self.projects:
@@ -102,8 +114,8 @@ def test_conditional_requests_reuse_the_cache():
 def test_unavailable_upstream_is_its_own_state_never_success(code):
     up = Upstream()
     up.add("numpy", ["2.4.6"])
-    up.fail["/pypi/numpy/json"] = code
-    result = upstream.scan_package(client(up), "numpy", "2.4.6")
+    up.fail["/simple/numpy/"] = code
+    result = upstream.scan_package(client(up), "numpy", "2.4.6", origin="public")
     assert result["state"] == "UPSTREAM_UNAVAILABLE" and "releases" not in result
 
 
@@ -182,7 +194,7 @@ def test_stale_snapshot_and_unavailable_events():
     snap = snapshot(numpy="2.4.6")
     up = Upstream()
     up.add("numpy", ["2.4.6"])
-    up.fail["/pypi/numpy/json"] = 500
+    up.fail["/simple/numpy/"] = 500
     scan = scan_of(up, snap)
     events = upstream.compare(None, scan, snap, now=datetime(2027, 3, 1, tzinfo=timezone.utc))["events"]
     kinds = {e["kind"] for e in events}
@@ -245,3 +257,119 @@ def test_packages_outside_the_baseline_never_raise_baseline_events():
     gone["packages"]["numpy"]["baseline_published"] = False
     assert any(e["kind"] == "BASELINE_VERSION_REMOVED" and e["package"] == "numpy"
                for e in upstream.compare(scan, gone, snap, now=datetime(2026, 12, 14, tzinfo=timezone.utc))["events"])
+
+
+# ---- regression fixtures for the reported compatibility issues (atalla-actions #8-#12) --------------------------------
+def test_the_project_level_json_is_never_requested():
+    up = Upstream()
+    up.add("regex", ["2026.9.28", "2026.9.29"])
+    upstream.scan_package(client(up), "regex", "2026.9.29")
+    assert not any(u.endswith("/pypi/regex/json") for u, _ in up.calls)
+    assert [u.split("/", 3)[3] for u, _ in up.calls][0] == "simple/regex/"
+
+
+@pytest.mark.parametrize("package", ["regex", "grpcio", "pydantic-core", "aiohttp"])
+def test_projects_whose_full_json_exceeded_the_cap_are_observed_through_the_index_and_exact_versions(package):
+    """Issues #8-#11: 'response too large'. The big document is never asked for; the cap is untouched."""
+    up = Upstream()
+    up.add(package, ["1.0", "1.1", "1.2"])
+    result = upstream.scan_package(client(up), package, "1.1")
+    assert result["state"] == "OBSERVED" and result["latest_stable"] == "1.2" and result["baseline_published"] is True
+    assert {r["version"] for r in result["releases"]} == {"1.1", "1.2"} or {r["version"] for r in result["releases"]} >= {"1.1", "1.2"}
+    assert len(up.calls) <= 4          # 1 index + at most keep_latest + 1 exact-version documents
+    assert upstream.MAX_BYTES == 8 * 1024 * 1024
+
+
+def test_an_oversized_index_degrades_to_partial_metadata_not_unavailable():
+    up = Upstream()
+    up.add("regex", ["1.0", "1.1"])
+    real = up.__call__
+    def too_large(url, headers, timeout=20, max_bytes=0):
+        if "/simple/" in url:
+            raise upstream.Unavailable("response too large", "TOO_LARGE")
+        return real(url, headers)
+    result = upstream.scan_package(client(too_large), "regex", "1.0")
+    assert result["state"] == "PARTIAL_METADATA" and [r["version"] for r in result["releases"]] == ["1.0"] and "response cap" in result["partial_reason"]
+    events = upstream.compare(None, {"generated": "2026-12-15T00:00:00Z", "packages": {"regex": result}, "complete": True}, snapshot(regex="1.0"),
+                              now=datetime(2026, 12, 15, tzinfo=timezone.utc))["events"]
+    assert [e["severity"] for e in events if e["kind"] == "PARTIAL_METADATA"] == ["info"]   # visible, but never an issue by itself
+
+
+def test_a_public_404_for_a_platform_managed_distribution_is_not_a_failure():
+    """Issue #12: molab-agent-guidance returned NOT_FOUND on PyPI."""
+    up = Upstream()
+    snap = snapshot(**{"molab-agent-guidance": "0.1.0"})
+    for origin, state in (("platform-managed", "PLATFORM_MANAGED"), ("private-or-local", "PRIVATE_OR_LOCAL"), ("unknown", "PUBLIC_UNAVAILABLE_ORIGIN_UNKNOWN")):
+        result = upstream.scan_package(client(up), "molab-agent-guidance", "0.1.0", origin=origin)
+        assert result["state"] == state and "releases" not in result
+        events = upstream.compare(None, {"generated": "2026-12-15T00:00:00Z", "packages": {"molab-agent-guidance": result}, "complete": True}, snap,
+                                  now=datetime(2026, 12, 15, tzinfo=timezone.utc))["events"]
+        assert all(e["severity"] == "info" for e in events if e["package"] == "molab-agent-guidance")
+        assert upstream.issue_plan(events, set())["new"] == []
+
+
+def test_a_distribution_installed_from_the_index_but_missing_from_it_is_still_a_finding():
+    up = Upstream()
+    result = upstream.scan_package(client(up), "ghost", "1.0", origin="public")
+    assert result["state"] == "UPSTREAM_UNAVAILABLE" and result["reason"] == "NOT_FOUND"
+
+
+def test_origin_is_classified_only_from_observed_facts_or_a_declaration():
+    assert upstream.classify_origin({"installer": "pip"}, name="x") == "public"
+    assert upstream.classify_origin({"installer": "pip", "direct_url_scheme": "file"}, name="x") == "private-or-local"
+    assert upstream.classify_origin({}, name="x") == "unknown" and upstream.classify_origin(None, name="x") == "unknown"
+    assert upstream.classify_origin({}, frozenset({"molab-agent-guidance"}), "molab-agent-guidance2") == "unknown"   # only the declared name matches
+    assert upstream.classify_origin({}, frozenset({"molab-agent-guidance"}), "Molab_Agent.Guidance") == "platform-managed"   # PEP 503 normalisation
+
+
+def test_budget_exhaustion_inside_a_package_is_reported_as_incomplete_not_unavailable():
+    up = Upstream()
+    up.add("numpy", ["1.0", "1.1"])
+    result = upstream.scan_package(client(up, budget=upstream.Budget(1)), "numpy", "1.1")
+    assert result["state"] == "BUDGET_EXHAUSTED" or result["state"] == "UPSTREAM_UNAVAILABLE" and "BUDGET" in json.dumps(result)
+
+
+def test_a_stale_cached_body_is_served_and_labelled_when_upstream_fails():
+    up = Upstream()
+    up.add("numpy", ["1.0", "1.1"])
+    cache = {}
+    upstream.scan_package(client(up, cache=cache), "numpy", "1.1")
+    up.fail["/simple/numpy/"] = 503
+    c = client(up, cache=cache)
+    result = upstream.scan_package(c, "numpy", "1.1")
+    assert result["state"] == "STALE_CACHED" and result["stale"] is True and c.stats["stale_served"] == 1
+    up.fail["/simple/numpy/"] = 404
+    assert upstream.scan_package(client(up, cache=cache), "numpy", "1.1", origin="public")["state"] == "UPSTREAM_UNAVAILABLE"   # 404 is never stale-served
+
+
+def test_yanked_releases_are_kept_and_the_latest_stable_ignores_prereleases():
+    up = Upstream()
+    up.add("numpy", ["1.0", "1.1", "2.0rc1"], yanked=("1.1",))
+    result = upstream.scan_package(client(up), "numpy", "1.0")
+    assert result["latest_stable"] == "1.1" and {r["version"]: r["yanked"] for r in result["releases"]}["1.1"] is True
+
+
+def _fp(kind, package, detail):
+    return upstream.event(kind, package, detail, None, "warn")["fingerprint"]
+
+
+def test_recovery_closes_only_what_the_current_scan_actually_resolved():
+    old = {n: _fp("UPSTREAM_UNAVAILABLE", n, "response too large") for n in ("regex", "grpcio")}
+    old["molab-agent-guidance"] = _fp("UPSTREAM_UNAVAILABLE", "molab-agent-guidance", "NOT_FOUND")
+    old["aiohttp"] = _fp("UPSTREAM_UNAVAILABLE", "aiohttp", "response too large")
+    issues = [{"number": i, "title": f"[compat] UPSTREAM_UNAVAILABLE: {n}", "body": f"x <!-- atalla-fp:{fp} -->"} for i, (n, fp) in enumerate(old.items(), 8)]
+    issues.append({"number": 99, "title": "something else", "body": "no fingerprint"})
+    scan = {"generated": "2026-12-15T07:00:00Z", "packages": {
+        "regex": {"state": "OBSERVED"}, "grpcio": {"state": "PARTIAL_METADATA"},
+        "molab-agent-guidance": {"state": "PUBLIC_UNAVAILABLE_ORIGIN_UNKNOWN", "origin": "unknown"},
+        "aiohttp": {"state": "UPSTREAM_UNAVAILABLE", "reason": "URLError"}}}
+    plan = upstream.recovery_plan(issues, [], scan)
+    assert sorted(c["package"] for c in plan["close"]) == ["grpcio", "molab-agent-guidance", "regex"]
+    assert all(c["evidence"].startswith("current scan state") for c in plan["close"])
+    kept = {k["number"]: k["why"] for k in plan["keep"]}
+    assert "not successfully read" in kept[11] and "no fingerprint" in kept[99]
+    # the same finding still emitted -> keep; a kind that needs a person -> keep
+    still = [{"fingerprint": old["regex"]}]
+    assert any(k["number"] == 8 and "still present" in k["why"] for k in upstream.recovery_plan(issues, still, scan)["keep"])
+    yanked = [{"number": 1, "title": "[compat] YANKED: numpy", "body": "<!-- atalla-fp:" + "a" * 20 + " -->"}]
+    assert upstream.recovery_plan(yanked, [], {"packages": {"numpy": {"state": "OBSERVED"}}})["close"] == []

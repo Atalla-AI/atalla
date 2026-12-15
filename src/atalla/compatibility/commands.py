@@ -85,7 +85,8 @@ def profile_manifest():
     return profiles.manifest(), 0
 
 
-def scan(snapshot_path: Path, scope: str, cache_path: Path | None, output: Path, max_requests: int, nvidia: bool, github: bool):
+def scan(snapshot_path: Path, scope: str, cache_path: Path | None, output: Path, max_requests: int, nvidia: bool, github: bool,
+         platform_managed: tuple[str, ...] = ()):
     import os
     snap = _load(snapshot_path)
     bad = schema.validate_snapshot(snap)
@@ -93,7 +94,7 @@ def scan(snapshot_path: Path, scope: str, cache_path: Path | None, output: Path,
         return {"problems": bad}, 2
     cache = _load(cache_path) if cache_path and Path(cache_path).exists() else {}
     client = upstream.Client(cache=cache, budget=upstream.Budget(max_requests), token=os.environ.get("GITHUB_TOKEN"))
-    result = upstream.scan(snap, scope=scope, client=client, nvidia=nvidia, github=github)
+    result = upstream.scan(snap, scope=scope, client=client, nvidia=nvidia, github=github, platform_managed=frozenset(platform_managed))
     Path(output).write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
     if cache_path:
         Path(cache_path).write_text(json.dumps(client.cache, sort_keys=True))
@@ -108,6 +109,11 @@ def drift(previous: Path | None, current: Path, snapshot_path: Path, output: Pat
     Path(output).write_text(json.dumps(events, indent=1, sort_keys=True) + "\n")
     warn = [e for e in events["events"] if e["severity"] == "warn"]
     return {"events": len(events["events"]), "warnings": len(warn), "kinds": sorted({e["kind"] for e in events["events"]})}, 1 if warn else 0
+
+
+def recover(open_issues: Path, events_path: Path, scan_path: Path):
+    plan = upstream.recovery_plan(_load(open_issues), _load(events_path)["events"], _load(scan_path))
+    return plan, 0
 
 
 def issues(events_path: Path, existing: Path | None, max_new: int):
