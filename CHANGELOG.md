@@ -10,6 +10,7 @@ Fixed
 - Tool proposals: argument types and dataset access are validated, and approval is refused when the dataset is gone.
 
 Added
+- `python -m atalla.inference.admission`: installed-stack report (versions, shadowed copies, RECORD hashes, import origins).
 - `datasets/profile` reports which backend stands behind it; with a RAPIDS worker configured the exactly reproducible fields are GPU-verified.
 
 ## 0.1.0a12 (candidate, unreleased)
