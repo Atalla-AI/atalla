@@ -184,7 +184,7 @@ def test_backend_passes_pinned_single_gpu_arguments_and_no_credential(monkeypatc
     b = backend()
     try:
         assert calls.args == {"model": MODEL, "revision": PINNED, "dtype": "bfloat16", "max_model_len": 2048, "gpu_memory_utilization": 0.10,
-                              "max_num_seqs": 1, "tensor_parallel_size": 1, "pipeline_parallel_size": 1, "trust_remote_code": False, "enforce_eager": True}
+                              "max_num_seqs": 1, "tensor_parallel_size": 1, "pipeline_parallel_size": 1, "trust_remote_code": False, "enforce_eager": True, "attention_backend": "TRITON_ATTN"}
         assert calls.tokenizer_kwargs == {"name": MODEL, "revision": PINNED, "trust_remote_code": False, "token": False}
     finally:
         b.close()
@@ -270,3 +270,12 @@ def test_missing_vllm_is_a_clear_refusal_not_a_crash(monkeypatch):
     e = VllmEngine(InferenceConfig(model_id=MODEL, revision=PINNED), sm=(12, 0), torch_cuda="13.0")
     with pytest.raises(EngineUnavailableError, match="required package is missing"):
         e.load()
+
+
+def test_attention_backend_is_triton_only_and_passed_explicitly():
+    from atalla.inference.config import InferenceConfig
+    cfg = InferenceConfig(model_id="Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775")
+    assert cfg.attention_backend == "TRITON_ATTN"
+    for other in ("FLASH_ATTN", "FLASHINFER", "FLASHMLA", "auto"):
+        with pytest.raises(ValueError):
+            InferenceConfig(model_id="Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775", attention_backend=other)

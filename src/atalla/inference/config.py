@@ -15,6 +15,7 @@ class InferenceConfig(BaseModel):
     max_num_seqs: int = Field(default=1, ge=1, le=4)
     trust_remote_code: bool = False
     enforce_eager: bool = True
+    attention_backend: str = "TRITON_ATTN"   # the only backend the Atalla vLLM build ships (no FlashAttention, FlashInfer or FlashMLA)
 
     @model_validator(mode="after")
     def _single_gpu(self):
@@ -24,4 +25,6 @@ class InferenceConfig(BaseModel):
             raise ValueError("trust_remote_code is not permitted")
         if self.dtype not in ("bfloat16", "float16"):
             raise ValueError("dtype must be bfloat16 or float16")
+        if self.attention_backend != "TRITON_ATTN":
+            raise ValueError("attention_backend must be TRITON_ATTN: the Atalla vLLM build is Triton-attention only")
         return self
