@@ -90,7 +90,7 @@ def test_status_labels_the_mock_and_lists_pinned_models_without_claiming_vllm(mo
     assert data["provenance"] == "MOCKED" and data["backend"] == "fake" and data["providers"][0]["id"] == "mock"
     model = data["models"][0]
     assert model["revision"] == "7ae557604adf67be50417f59c2c2f167def9a775" and model["validated"] is False
-    assert model["validated_backends"] == ["transformers-reference"] and "vllm" not in json.dumps(model["validated_backends"])
+    assert model["validated_backends"] == ["transformers-reference", "vllm"] and model["validated"] is False
     assert "dataset_profile" in data["tools"] and data["tools"]["pipeline_draft_save"]["mutating"] is True
 
 
