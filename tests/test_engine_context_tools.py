@@ -22,7 +22,7 @@ class Backend:
         self.streamed = messages
         yield "ok"
 
-    def generate_json(self, messages, schema, max_tokens):
+    def generate_json(self, messages, schema, max_tokens, should_stop=lambda: False):
         self.asked = (messages, schema)
         return self.reply
 

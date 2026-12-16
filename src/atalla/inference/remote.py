@@ -107,7 +107,9 @@ class RemoteProvider:
         last = None
         for family, kind, proto, _canon, sockaddr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
             try:
-                vet_address(sockaddr[0], allow_loopback=self.config.allow_loopback)
+                address = vet_address(sockaddr[0], allow_loopback=self.config.allow_loopback)
+                if parts.scheme == "http" and not address.is_loopback:
+                    raise SecurityError("cleartext http is only permitted to a loopback address")
             except SecurityError as error:
                 last = error
                 continue
@@ -155,6 +157,8 @@ class RemoteProvider:
                 response = connection.getresponse()
             except (OSError, http.client.HTTPException):
                 raise EngineUnavailableError("the remote serving host did not answer") from None
+            except ValueError:   # http.client puts the whole header, credential included, in this message
+                raise EngineUnavailableError("AUTH_REQUIRED: the credential cannot be sent as an HTTP header") from None
             if 300 <= response.status < 400:
                 raise SecurityError("the remote host answered with a redirect; redirects are not followed")
             if response.status in (401, 403):

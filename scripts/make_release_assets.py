@@ -1,6 +1,6 @@
 """Create the release metadata files next to the built wheel and sdist.
 
-    python3.13 scripts/make_release_assets.py --dist dist --tag v0.1.0-alpha.13 --commit <40-hex> --run-id 123 --validation validation.json
+    python3.13 scripts/make_release_assets.py --dist dist --tag v0.1.0-alpha.14 --commit <40-hex> --run-id 123 --validation validation.json
 
 Writes (hash scope stated, no circular hashes):
   compatibility-profiles.json   output of `atalla env profiles` (read-only, CPU)

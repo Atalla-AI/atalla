@@ -127,6 +127,8 @@ def row_fingerprint(library: NativeLibrary, columns: list[ColumnData], memory) -
 
 
 def numeric_scan(library: NativeLibrary, column: ColumnData, minimum: float, maximum: float, memory) -> dict[str, int]:
+    if column.valid is not None and len(column.valid) != len(column.values):
+        raise ExecutionError("the validity mask and the values must have the same length")   # native code reads one bit per value
     keep: list = []
     structs = _prepare([column], memory, keep)
     summary = _Summary()

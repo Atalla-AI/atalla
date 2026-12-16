@@ -138,15 +138,18 @@ class VllmEngine:
         """At most one tool proposal for a request that opted into datasets, from guided JSON. Never executed here."""
         if self._backend is None or not request.dataset_ids or not hasattr(self._backend, "generate_json"):
             return []
-        if not self._busy.acquire(blocking=False):
+        stop = lambda: self._closing.is_set() or self.was_cancelled(request.request_id)   # noqa: E731
+        if stop() or not self._busy.acquire(blocking=False):
             return []
         try:
             last = next((m.content for m in reversed(request.messages) if m.role == "user"), "")
             messages = [{"role": "system", "content": structured.proposal_instruction(request.dataset_ids)},
                         {"role": "user", "content": last}]
-            text = self._backend.generate_json(messages, structured.proposal_schema(request.dataset_ids), 256)
+            text = self._backend.generate_json(messages, structured.proposal_schema(request.dataset_ids), 256, stop)
         finally:
             self._busy.release()
+        if stop():
+            return []
         return structured.parse_proposal(text, request.dataset_ids)
 
     def stream(self, request: ChatRequest) -> Iterator[ChatDelta]:

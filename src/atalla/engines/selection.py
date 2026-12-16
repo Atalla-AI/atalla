@@ -49,10 +49,13 @@ class Selector:
     def _native_provider(self) -> tuple[bool, str | None]:
         """Opt-in only (the library path comes from ATALLA_NATIVE_LIBRARY). Every check is fail-closed; nothing is downloaded or searched for."""
         if self._native_state is None:
-            from ..native import NativeUnavailable
-            from ..native import loader as native_loader
-            from ..native.provider import open_provider
-
+            try:
+                from ..native import NativeUnavailable
+                from ..native import loader as native_loader
+                from ..native.provider import open_provider
+            except ImportError as error:   # NumPy is not a base dependency
+                self._native_state = (False, f"native library unavailable: {error.name} is not installed")
+                return self._native_state
             try:
                 self.native = open_provider(os.environ[NATIVE_ENV], native_loader.APPROVED)
                 self._native_state = (True, None)

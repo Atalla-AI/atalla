@@ -11,6 +11,7 @@ Single GPU only (TP=1/PP=1, enforced by ``InferenceConfig``); no remote code; no
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
 import queue
 import threading
@@ -141,7 +142,7 @@ class VllmBackend:
             except Exception:   # the producer is still blocked on a stuck engine: cancel it (vLLM aborts on CancelledError)
                 future.cancel()
 
-    def generate_json(self, messages: list[dict], schema: dict, max_tokens: int) -> str:
+    def generate_json(self, messages: list[dict], schema: dict, max_tokens: int, should_stop=lambda: False) -> str:
         """One greedy reply constrained to ``schema`` by vLLM's guided decoding. The text is still untrusted: the caller parses it."""
         from vllm.sampling_params import StructuredOutputsParams
 
@@ -159,8 +160,17 @@ class VllmBackend:
             return text
 
         future = asyncio.run_coroutine_threadsafe(run(), self._loop)
+        deadline = time.monotonic() + min(ABORT_TIMEOUT_S * 4, self._config.request_timeout_s)
         try:
-            return future.result(min(ABORT_TIMEOUT_S * 4, self._config.request_timeout_s))
+            while True:
+                try:
+                    return future.result(POLL_S)
+                except concurrent.futures.TimeoutError:
+                    if should_stop():
+                        future.cancel()   # cancels the task; AsyncLLM aborts the request
+                        return ""
+                    if time.monotonic() >= deadline:
+                        raise
         except Exception as error:
             future.cancel()
             raise EngineUnavailableError(f"vLLM structured generation failed: {type(error).__name__}") from error

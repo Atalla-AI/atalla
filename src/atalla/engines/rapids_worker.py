@@ -438,14 +438,22 @@ def op_filter(workdir, request, cupy, cudf):
     return {"output": write_mask(workdir, request, mask), "result": {"kept": int(mask.fillna(False).sum())}}
 
 
+def free_name(frame, name: str) -> str:
+    """A helper column name no user column already has (a user column must never be overwritten)."""
+    while name in frame.columns:
+        name += "_"
+    return name
+
+
 def op_dedupe_exact(workdir, request, cupy, cudf):
     params = request["params"]
     columns = params["columns"]
     if not columns:
         raise WorkerError("UNSUPPORTED_OPERATION", "dedupe_exact needs explicit columns")
     frame = load(workdir, request, cudf)
-    frame["__pos"] = cupy.arange(len(frame), dtype="int64")
-    first = frame.drop_duplicates(subset=columns, keep="first")["__pos"]
+    pos = free_name(frame, "__atalla_pos")
+    frame[pos] = cupy.arange(len(frame), dtype="int64")
+    first = frame.drop_duplicates(subset=columns, keep="first")[pos]
     mask = cudf.Series(cupy.zeros(len(frame), dtype="bool"))
     mask.iloc[first.to_cupy()] = True
     cupy.cuda.runtime.deviceSynchronize()
@@ -478,23 +486,35 @@ def op_aggregate(workdir, request, cupy, cudf):
         if item["function"] not in AGG_FUNCTIONS:
             raise WorkerError("UNSUPPORTED_OPERATION", f"aggregation {item['function']!r} is not supported")
     frame = load(workdir, request, cudf)
-    frame["__pos"] = cupy.arange(len(frame), dtype="int64")
-    spec = {"__pos": ["min"]}
+    pos, size = free_name(frame, "__atalla_pos"), free_name(frame, "__atalla_size")
+    frame[pos] = cupy.arange(len(frame), dtype="int64")
+    spec, has_null = {pos: ["min"]}, {}
     for item in items:
         if item["function"] == "count":
             continue
-        spec.setdefault(item["column"], []).append("nunique" if item["function"] == "n_unique" else item["function"])
+        column, function = item["column"], "nunique" if item["function"] == "n_unique" else item["function"]
+        if function not in spec.setdefault(column, []):
+            spec[column].append(function)
+        if function == "nunique" and column not in has_null:   # cuDF's nunique skips nulls; the CPU engine counts null as a value
+            flag = has_null[column] = free_name(frame, f"__atalla_null{len(has_null)}")
+            frame[flag] = frame[column].isna().astype("int8")
+            spec[flag] = ["max"]
     grouped = frame.groupby(keys, sort=False, dropna=False)
-    sizes = grouped.size().reset_index(name="__size")
+    sizes = grouped.size().reset_index(name=size)
     out = grouped.agg(spec)
     out.columns = ["__".join(c) if isinstance(c, tuple) else c for c in out.columns]
     out = out.reset_index().merge(sizes, on=keys, how="left")
-    out = out.sort_values("__pos__min").reset_index(drop=True)
+    out = out.sort_values(f"{pos}__min").reset_index(drop=True)
     result = cudf.DataFrame({k: out[k] for k in keys})
     for item in items:
         function = item["function"]
-        source = "__size" if function == "count" else f"{item['column']}__" + ("nunique" if function == "n_unique" else function)
-        result[item["alias"]] = out[source]
+        source = size if function == "count" else f"{item['column']}__" + ("nunique" if function == "n_unique" else function)
+        values = out[source]
+        if function == "sum":   # an all-null group sums to 0 on the CPU engine, to null in cuDF
+            values = values.fillna(0)
+        if function == "n_unique":
+            values = values.fillna(0) + out[f"{has_null[item['column']]}__max"]
+        result[item["alias"]] = values
     cupy.cuda.runtime.deviceSynchronize()
     return {"output": write_table(workdir, request, result), "result": {"groups": int(len(result))}}
 
