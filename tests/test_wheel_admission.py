@@ -36,7 +36,7 @@ def _dist(root, name, version, body="x = 1\n"):
     import base64
     import hashlib
 
-    info = root / f"{name}-{version}.dist-info"
+    info = root / f"{name.replace('-', '_')}-{version}.dist-info"
     info.mkdir(parents=True)
     (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
     module = root / f"{name.replace('-', '_')}.py"

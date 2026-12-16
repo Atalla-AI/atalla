@@ -89,10 +89,11 @@ def test_backend_disables_the_flashinfer_sampler_before_importing_vllm(monkeypat
     from atalla.inference.vllm_backend import VllmBackend
 
     monkeypatch.setenv("VLLM_USE_FLASHINFER_SAMPLER", "1")
+    monkeypatch.setenv("VLLM_TRITON_ATTN_USE_TD", "1")
     monkeypatch.setitem(sys.modules, "transformers", types.ModuleType("transformers"))  # import stops right after the switch
     with pytest.raises(ImportError):
         VllmBackend(InferenceConfig(model_id=MODEL, revision=PINNED))
-    assert os.environ["VLLM_USE_FLASHINFER_SAMPLER"] == "0"
+    assert os.environ["VLLM_USE_FLASHINFER_SAMPLER"] == "0" and os.environ["VLLM_TRITON_ATTN_USE_TD"] == "0"
 
 
 @pytest.mark.parametrize("reply", [

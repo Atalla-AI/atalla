@@ -32,6 +32,9 @@ class VllmBackend:
         # The Atalla build ships no FlashInfer. Upstream's top-k/top-p sampler probes it unless this switch is off, and the probe fails on
         # the build's placeholder class (GPU run 2026-12-16: AttributeError at engine start). Set before vLLM starts its worker processes.
         os.environ["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
+        # The tensor-descriptor attention path fails to compile on SM 12.0 (290 upstream cases); upstream enables it only on Intel XPU.
+        # An inherited override must not turn it on.
+        os.environ["VLLM_TRITON_ATTN_USE_TD"] = "0"
         from transformers import AutoTokenizer
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.sampling_params import RequestOutputKind, SamplingParams
