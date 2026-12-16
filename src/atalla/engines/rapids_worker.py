@@ -591,7 +591,6 @@ def op_diag_rmm(workdir, request, cupy, cudf):
 
 
 def op_diag_cuml_kmeans(workdir, request, cupy, cudf):
-    preload_nvidia_libs()  # same wheel-library lookup as cuVS: libcuml.so needs cuBLAS/cuSOLVER opened first
     from cuml.cluster import KMeans
 
     params = request["params"]
@@ -610,7 +609,6 @@ def op_diag_cuml_kmeans(workdir, request, cupy, cudf):
 
 
 def op_diag_cugraph_pagerank(workdir, request, cupy, cudf):
-    preload_nvidia_libs()
     import cugraph
 
     edges = load(workdir, request, cudf)
@@ -638,6 +636,8 @@ def handle(request: dict, workdir: Path) -> dict:
     started = time.perf_counter()
     components = (request.get("params") or {}).get("components") or []
     try:
+        if operation in ("diag_cuml_kmeans", "diag_cugraph_pagerank"):
+            preload_nvidia_libs()  # before cuDF: importing cuDF first left cuML KMeans segfaulting in fit (molab, 2026-12-16)
         import cupy
 
         cudf = None
