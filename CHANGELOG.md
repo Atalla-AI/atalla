@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0a13 (candidate, unreleased)
+
+Fixed
+- The RAPIDS worker runs with `python -I`, which ignores `PYTHONPATH`, so an overlay folder was invisible to it. `ATALLA_RAPIDS_OVERLAY`
+  (or `RapidsWorker(overlay=...)`) now names it explicitly (GPU run 2026-12-17: every RAPIDS operation reported `cupy` missing).
+- vLLM generation: cancel and a new wall-clock `request_timeout_s` take effect while the engine is silent; the prompt is fitted to the context
+  window; `close()` stops a generation in progress before shutting down; the finish reason is vLLM's; a dead engine reports `ERROR`.
+- Tool proposals: argument types and dataset access are validated, and approval is refused when the dataset is gone.
+
+Added
+- `python -m atalla.inference.admission`: installed-stack report (versions, shadowed copies, RECORD hashes, import origins).
+- `datasets/profile` reports which backend stands behind it; with a RAPIDS worker configured the exactly reproducible fields are GPU-verified.
+
 ## 0.1.0a12 (candidate, unreleased)
 
 Added

@@ -664,6 +664,8 @@ def main(argv: list[str]) -> int:
         request = json.loads(Path(request_path).read_text())
         response["request_id"] = request.get("request_id")
         response["op"] = request.get("op")
+        if request.get("overlay"):   # before any third-party import; the parent validated the folder
+            sys.path.insert(0, request["overlay"])
         if request.get("input"):
             response["input_sha256"] = request["input"].get("sha256")
         response.update(handle(request, workdir), status="ok")

@@ -15,6 +15,7 @@ class InferenceConfig(BaseModel):
     max_num_seqs: int = Field(default=1, ge=1, le=4)
     trust_remote_code: bool = False
     enforce_eager: bool = True
+    request_timeout_s: float = Field(default=120.0, gt=0.0, le=3600.0)   # wall-clock limit for one generation, stalls included
     attention_backend: str = "TRITON_ATTN"   # the only backend the Atalla vLLM build ships (no FlashAttention, FlashInfer or FlashMLA)
 
     @model_validator(mode="after")

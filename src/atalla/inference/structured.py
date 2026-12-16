@@ -4,12 +4,12 @@ import json
 import uuid
 
 from .protocol import ToolProposal
-from .tools import TOOLS
+from .tools import TOOLS, validate_arguments
 
 MAX_BYTES = 4096
 
 
-def parse_tool_call(text: str) -> ToolProposal:
+def parse_tool_call(text: str, dataset_ids: list[str] | None = None) -> ToolProposal:
     if len(text.encode()) > MAX_BYTES:
         raise ValueError("tool call too large")
     try:
@@ -24,6 +24,7 @@ def parse_tool_call(text: str) -> ToolProposal:
     extra = set(data["arguments"]) - set(spec.arguments)
     if extra:
         raise ValueError(f"unexpected arguments: {sorted(extra)}")
+    validate_arguments(spec, data["arguments"], dataset_ids)
     return ToolProposal(proposal_id=uuid.uuid4().hex, tool=spec.name, arguments=data["arguments"],
                         mutating=spec.mutating, requires_confirmation=True)
 
@@ -48,9 +49,9 @@ def proposal_schema(dataset_ids: list[str]) -> dict:
     return {"anyOf": [option(spec.name, spec.arguments) for spec in TOOLS.values()] + [option("none", ())]}
 
 
-def parse_proposal(text: str) -> list[ToolProposal]:
+def parse_proposal(text: str, dataset_ids: list[str] | None = None) -> list[ToolProposal]:
     """Untrusted model text -> zero or one proposal. "none", malformed or unknown output gives no proposal."""
     try:
-        return [parse_tool_call(text)]
+        return [parse_tool_call(text, dataset_ids)]
     except ValueError:
         return []

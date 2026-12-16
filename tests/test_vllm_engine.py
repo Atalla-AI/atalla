@@ -155,7 +155,8 @@ def install_fake_vllm(monkeypatch, texts, delay=0.0, fail_after=None):
         @staticmethod
         def from_pretrained(name, **kw):
             calls.tokenizer_kwargs = {"name": name, **kw}
-            return types.SimpleNamespace(apply_chat_template=lambda msgs, tokenize, add_generation_prompt: "|".join(m["content"] for m in msgs))
+            return types.SimpleNamespace(apply_chat_template=lambda msgs, tokenize, add_generation_prompt: "|".join(m["content"] for m in msgs),
+                                         encode=lambda text, add_special_tokens: text.split())   # one "token" per word
 
     def module(name, **attrs):
         m = types.ModuleType(name)
@@ -281,3 +282,70 @@ def test_attention_backend_is_triton_only_and_passed_explicitly():
     for other in ("FLASH_ATTN", "FLASHINFER", "FLASHMLA", "auto"):
         with pytest.raises(ValueError):
             InferenceConfig(model_id="Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775", attention_backend=other)
+
+
+# --- context budget, timeouts, shutdown (FAKE vllm: MOCKED) -----------------------------------------------------------------------------------
+
+def test_context_budget_drops_oldest_turns_then_shortens_the_reply_and_refuses_an_oversized_message(monkeypatch):
+    calls = install_fake_vllm(monkeypatch, ["ok"])
+    b = backend(InferenceConfig(model_id=MODEL, revision=PINNED, max_model_len=128))
+    words = lambda tag, n: " ".join([tag] * n)
+    try:
+        history = [{"role": "system", "content": words("s", 10)}, {"role": "user", "content": words("old", 60)},
+                   {"role": "assistant", "content": words("reply", 60)}, {"role": "user", "content": words("new", 20)}]
+        list(b.generate_stream(history, 64, 0.0, lambda: False))
+        prompt = calls.prompt["prompt"]
+        assert "old" not in prompt and "reply" not in prompt and prompt.startswith("s ") and "new" in prompt
+        assert calls.sampling["max_tokens"] == 64
+        list(b.generate_stream([{"role": "user", "content": words("w", 100)}], 64, 0.0, lambda: False))
+        assert calls.sampling["max_tokens"] == 28
+        with pytest.raises(EngineUnavailableError, match="context window is 128"):
+            list(b.generate_stream([{"role": "user", "content": words("w", 200)}], 8, 0.0, lambda: False))
+    finally:
+        b.close()
+
+
+def test_a_stalled_engine_times_out_and_the_request_is_aborted(monkeypatch):
+    monkeypatch.setattr("atalla.inference.vllm_backend.ABORT_TIMEOUT_S", 0.5)   # this fake ignores abort while asleep
+    calls = install_fake_vllm(monkeypatch, ["a", "b"], delay=30)
+    b = backend(InferenceConfig(model_id=MODEL, revision=PINNED, request_timeout_s=0.3))
+    try:
+        with pytest.raises(EngineUnavailableError, match="request timeout"):
+            list(b.generate_stream([{"role": "user", "content": "q"}], 8, 0.0, lambda: False))
+        assert len(calls.aborted) == 1
+    finally:
+        b.close()
+
+
+def test_cancel_takes_effect_while_the_engine_is_silent(monkeypatch):
+    monkeypatch.setattr("atalla.inference.vllm_backend.ABORT_TIMEOUT_S", 0.5)   # this fake ignores abort while asleep
+    calls = install_fake_vllm(monkeypatch, ["a"], delay=30)
+    b = backend()
+    try:
+        stop = threading.Event()
+        threading.Timer(0.2, stop.set).start()
+        assert list(b.generate_stream([{"role": "user", "content": "q"}], 8, 0.0, stop.is_set)) == []
+        assert len(calls.aborted) == 1
+    finally:
+        b.close()
+
+
+def test_close_during_a_generation_stops_it_before_shutting_down(monkeypatch):
+    calls = install_fake_vllm(monkeypatch, [str(i) for i in range(2000)], delay=0.002)
+    monkeypatch.setattr("atalla.inference.admission.check", lambda: [])
+    monkeypatch.setattr("atalla.inference.compat.check", lambda sm, cuda: {"ok": True, "problems": []})
+    e = VllmEngine(InferenceConfig(model_id=MODEL, revision=PINNED), sm=(12, 0), torch_cuda="13.0")
+    e.load()
+    seen, started = [], threading.Event()
+
+    def consume():
+        for delta in e.stream(request(max_tokens=1024)):
+            seen.append(delta.text)
+            started.set()
+
+    worker = threading.Thread(target=consume)
+    worker.start()
+    assert started.wait(10)
+    e.close()
+    worker.join(10)
+    assert not worker.is_alive() and len(seen) < 2000 and calls.shutdown_called and e.health().state == "OFFLINE"
