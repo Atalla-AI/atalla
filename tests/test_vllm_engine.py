@@ -259,7 +259,7 @@ def test_engine_loads_the_real_backend_class_only_when_every_gate_passes(monkeyp
     try:
         deltas = list(e.stream(request()))
         # a FAKE vllm module answered, but the engine cannot know that: the label stays UNVERIFIED and READY says "not yet run on a GPU"
-        assert [d.text for d in deltas] == ["ok"] and e.health().provenance == "UNVERIFIED" and "not yet run on a GPU" in e.health().detail
+        assert [d.text for d in deltas] == ["ok"] and e.health().provenance == "UNVERIFIED" and "UNVERIFIED" in e.health().detail
     finally:
         e.close()
 

@@ -6,9 +6,9 @@ from collections.abc import Iterator
 from typing import Protocol
 
 from ..exceptions import EngineUnavailableError
-from . import compat
+from . import compat, structured
 from .config import InferenceConfig
-from .protocol import ChatDelta, ChatRequest, ChatResponse, RuntimeHealth
+from .protocol import ChatDelta, ChatRequest, ChatResponse, RuntimeHealth, ToolProposal
 
 
 class Engine(Protocol):
@@ -85,7 +85,7 @@ class VllmEngine:
     def health(self) -> RuntimeHealth:
         if self._backend is None:
             return RuntimeHealth(state="OFFLINE", provenance="UNVERIFIED", detail="model not loaded")
-        detail = "MOCKED backend injected by a test" if self._injected is not None else "vLLM backend: not yet run on a GPU"
+        detail = "MOCKED backend injected by a test" if self._injected is not None else "vLLM backend: replies are UNVERIFIED (not tied to recorded evidence)"
         return RuntimeHealth(state="READY", provenance=self._label, backend="vllm", detail=detail)
 
     def load(self):
@@ -114,6 +114,21 @@ class VllmEngine:
     def was_cancelled(self, request_id: str) -> bool:
         with self._lock:
             return request_id in self._cancelled
+
+    def propose(self, request: ChatRequest) -> list[ToolProposal]:
+        """At most one tool proposal for a request that opted into datasets, from guided JSON. Never executed here."""
+        if self._backend is None or not request.dataset_ids or not hasattr(self._backend, "generate_json"):
+            return []
+        if not self._busy.acquire(blocking=False):
+            return []
+        try:
+            last = next((m.content for m in reversed(request.messages) if m.role == "user"), "")
+            messages = [{"role": "system", "content": structured.proposal_instruction(request.dataset_ids)},
+                        {"role": "user", "content": last}]
+            text = self._backend.generate_json(messages, structured.proposal_schema(request.dataset_ids), 256)
+        finally:
+            self._busy.release()
+        return structured.parse_proposal(text)
 
     def stream(self, request: ChatRequest) -> Iterator[ChatDelta]:
         if self._backend is None:
