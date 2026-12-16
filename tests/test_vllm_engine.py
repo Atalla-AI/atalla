@@ -252,6 +252,7 @@ def test_backend_close_shuts_down_stops_the_loop_and_refuses_reuse(monkeypatch):
 
 
 def test_engine_loads_the_real_backend_class_only_when_every_gate_passes(monkeypatch):
+    monkeypatch.setattr("atalla.inference.admission.check", lambda: [])  # vllm is a FAKE here; admission has its own tests
     install_fake_vllm(monkeypatch, ["ok"])
     monkeypatch.setattr("atalla.inference.compat.check", lambda sm, cuda: {"ok": True, "problems": []})
     e = VllmEngine(InferenceConfig(model_id=MODEL, revision=PINNED), sm=(12, 0), torch_cuda="13.0")
@@ -265,6 +266,7 @@ def test_engine_loads_the_real_backend_class_only_when_every_gate_passes(monkeyp
 
 
 def test_missing_vllm_is_a_clear_refusal_not_a_crash(monkeypatch):
+    monkeypatch.setattr("atalla.inference.admission.check", lambda: [])  # vllm is a FAKE here; admission has its own tests
     monkeypatch.setattr("atalla.inference.compat.check", lambda sm, cuda: {"ok": True, "problems": []})
     monkeypatch.setitem(sys.modules, "transformers", None)  # import raises ImportError
     e = VllmEngine(InferenceConfig(model_id=MODEL, revision=PINNED), sm=(12, 0), torch_cuda="13.0")

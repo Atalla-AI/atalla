@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import Protocol
 
 from ..exceptions import EngineUnavailableError
-from . import compat, structured
+from . import admission, compat, structured
 from .config import InferenceConfig
 from .protocol import ChatDelta, ChatRequest, ChatResponse, RuntimeHealth, ToolProposal
 
@@ -95,6 +95,9 @@ class VllmEngine:
             verdict = compat.check(self.sm, self.torch_cuda)
             if not verdict["ok"]:
                 raise EngineUnavailableError("inference refused: " + "; ".join(verdict["problems"]))
+            problems = admission.check()
+            if problems:
+                raise EngineUnavailableError("inference refused: " + "; ".join(problems[:3]))
         from . import models
 
         if self.config.model_id not in models.allowed_models():
