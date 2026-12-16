@@ -336,7 +336,7 @@ NVIDIA_PRELOAD = (
 
 
 def preload_nvidia_libs():
-    """Open the NVIDIA wheel libraries cuVS needs by absolute path (ctypes) before cuVS is imported.
+    """Open the NVIDIA wheel libraries cuVS, cuML and cuGraph need by absolute path (ctypes) before they are imported.
 
     The cuVS wheels find cuBLAS/cuSOLVER/NCCL through an RPATH beside themselves (``$ORIGIN/../../nvidia/...``) or through ``LD_LIBRARY_PATH``.
     On molab the base environment's site-packages (where those wheels already are) differs from the notebook environment's (where the cuVS wheels
@@ -636,6 +636,8 @@ def handle(request: dict, workdir: Path) -> dict:
     started = time.perf_counter()
     components = (request.get("params") or {}).get("components") or []
     try:
+        if operation in ("diag_cuml_kmeans", "diag_cugraph_pagerank"):
+            preload_nvidia_libs()  # before cuDF: importing cuDF first left cuML KMeans segfaulting in fit (molab, 2026-12-16)
         import cupy
 
         cudf = None

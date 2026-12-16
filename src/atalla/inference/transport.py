@@ -14,14 +14,14 @@ import json
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from pydantic import ValidationError
 
 from ..exceptions import EngineUnavailableError, SecurityError
 from . import models, tools
-from .engine import Engine
-from .protocol import ChatRequest, ToolApproval, ToolProposal
+from .engine import Engine, FakeInferenceEngine
+from .protocol import ChatMessage, ChatRequest, ToolApproval, ToolProposal
 
 EVENT_SCHEMA = "atalla.chat-event/1"
 MAX_PENDING_PROPOSALS = 64
@@ -41,8 +41,10 @@ class ChatError(Exception):
 
 
 class ChatService:
-    def __init__(self, engine: Engine | None = None, workspace_id: str = "local"):
+    def __init__(self, engine: Engine | None = None, workspace_id: str = "local",
+                 context_provider: Callable[[list[str]], str] | None = None):
         self.engine = engine
+        self.context_provider = context_provider  # dataset ids -> metadata text (names and types only); raises ValueError for an unknown id
         self.workspace_id = workspace_id
         self._lock = threading.Lock()
         self._seen: OrderedDict[str, float] = OrderedDict()       # request_id -> time (idempotency: a request id is used once)
@@ -83,6 +85,7 @@ class ChatService:
             raise ChatError(422, "model is not on the Atalla allowlist")
         if self.engine is None:
             raise ChatError(503, "no inference backend is configured (OFFLINE)")
+        self._with_context(request)  # an unknown dataset is refused before the request id is used
         with self._lock:
             if request.request_id in self._seen:
                 raise ChatError(409, "request_id was already used (idempotency)")
@@ -90,6 +93,17 @@ class ChatService:
             while len(self._seen) > MAX_SEEN_REQUESTS:
                 self._seen.popitem(last=False)
         return request
+
+    def _with_context(self, request: ChatRequest) -> ChatRequest:
+        """The engine-bound copy of a request: opted-in dataset metadata is prepended as a system message."""
+        if not request.dataset_ids or self.context_provider is None or isinstance(self.engine, FakeInferenceEngine):  # the mock reads no context
+            return request
+        try:
+            text = self.context_provider(request.dataset_ids)
+        except ValueError as error:
+            raise ChatError(422, str(error)[:200]) from None
+        note = ChatMessage(role="system", content=text[:32_000])
+        return request.model_copy(update={"messages": [note, *request.messages]})
 
     def acquire(self) -> None:
         if not self._slot.acquire(blocking=False):
@@ -109,17 +123,17 @@ class ChatService:
             text_parts: list[str] = []
             cancelled = False
             try:
-                for delta in self.engine.stream(request):
+                for delta in self.engine.stream(self._with_context(request)):
                     provenance = delta.provenance
                     text_parts.append(delta.text)
                     yield frame("delta", seq, request_id=request.request_id, index=delta.index, text=delta.text, provenance=provenance)
                     seq += 1
-            except EngineUnavailableError as error:
+            except (EngineUnavailableError, ChatError) as error:
                 yield frame("error", seq, request_id=request.request_id, code="ENGINE_UNAVAILABLE", message=str(error)[:300])
                 return
             if getattr(self.engine, "was_cancelled", lambda _r: False)(request.request_id):
                 cancelled = True
-            for proposal in self._propose(request, provenance):
+            for proposal in [] if cancelled else self._propose(request, provenance):
                 yield frame("proposal", seq, request_id=request.request_id, proposal=proposal.model_dump(exclude={"schema_version"}), provenance=provenance)
                 seq += 1
             yield frame("done", seq, request_id=request.request_id, finish="cancelled" if cancelled else "stop", tokens=len(text_parts), provenance=provenance)
@@ -135,9 +149,18 @@ class ChatService:
             self._slot.release()
 
     def _propose(self, request: ChatRequest, provenance: str) -> list[ToolProposal]:
-        """MOCKED engines emit scripted proposals so the Studio workflow can be tested; a real engine's proposals will come from its validated
-        structured output. Both are proposals only."""
-        if provenance != "MOCKED" or not request.dataset_ids:
+        """A real engine proposes from guided structured output; MOCKED engines emit scripted proposals so the Studio workflow can be tested.
+        Both are proposals only."""
+        if not request.dataset_ids:
+            return []
+        proposer = getattr(self.engine, "propose", None)
+        if proposer is not None:
+            try:
+                proposed = proposer(request)
+            except EngineUnavailableError:  # the reply already succeeded; a failed proposal step only means no proposal
+                return []
+            return self._remember([p.model_copy(update={"proposal_id": f"{request.request_id}-p1"}) for p in proposed[:1]])
+        if provenance != "MOCKED":
             return []
         last = request.messages[-1].content.lower()
         made: list[ToolProposal] = []
@@ -147,6 +170,9 @@ class ChatService:
         if "rule" in last or "save" in last:
             made.append(ToolProposal(proposal_id=f"{request.request_id}-p2", tool="pipeline_draft_save",
                                      arguments={"pipeline_id": "tickets-quality", "spec": "drop rows where status is null"}, mutating=True))
+        return self._remember(made)
+
+    def _remember(self, made: list[ToolProposal]) -> list[ToolProposal]:
         with self._lock:
             for proposal in made:
                 self._proposals[proposal.proposal_id] = proposal

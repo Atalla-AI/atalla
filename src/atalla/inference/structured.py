@@ -26,3 +26,31 @@ def parse_tool_call(text: str) -> ToolProposal:
         raise ValueError(f"unexpected arguments: {sorted(extra)}")
     return ToolProposal(proposal_id=uuid.uuid4().hex, tool=spec.name, arguments=data["arguments"],
                         mutating=spec.mutating, requires_confirmation=True)
+
+
+def proposal_instruction(dataset_ids: list[str]) -> str:
+    return ("Decide whether one tool helps with the user's request. Reply with JSON {\"tool\": ..., \"arguments\": ...}. "
+            "Use tool \"none\" when no tool is needed. Tools: dataset_profile (profile a dataset), sql_explain (explain a SQL query), "
+            "quality_suggest (suggest data quality rules), pipeline_draft_save (save a pipeline draft), none. Dataset ids: " + ", ".join(dataset_ids))
+
+
+def proposal_schema(dataset_ids: list[str]) -> dict:
+    """JSON schema for exactly one registered tool (or none). Dataset ids are limited to the ones the request opted into."""
+    fields = {"dataset_id": {"type": "string", "enum": list(dataset_ids)}, "query": {"type": "string", "maxLength": 500},
+              "pipeline_id": {"type": "string", "pattern": "^[a-z0-9-]{1,48}$"}, "spec": {"type": "string", "maxLength": 500}}
+
+    def option(name: str, arguments: tuple[str, ...]) -> dict:
+        return {"type": "object", "additionalProperties": False, "required": ["tool", "arguments"],
+                "properties": {"tool": {"const": name},
+                               "arguments": {"type": "object", "additionalProperties": False, "required": list(arguments),
+                                             "properties": {a: fields[a] for a in arguments}}}}
+
+    return {"anyOf": [option(spec.name, spec.arguments) for spec in TOOLS.values()] + [option("none", ())]}
+
+
+def parse_proposal(text: str) -> list[ToolProposal]:
+    """Untrusted model text -> zero or one proposal. "none", malformed or unknown output gives no proposal."""
+    try:
+        return [parse_tool_call(text)]
+    except ValueError:
+        return []

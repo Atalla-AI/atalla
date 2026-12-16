@@ -11,6 +11,7 @@ Single GPU only (TP=1/PP=1, enforced by ``InferenceConfig``); no remote code; no
 from __future__ import annotations
 
 import asyncio
+import os
 import queue
 import threading
 import uuid
@@ -26,6 +27,9 @@ ABORT_TIMEOUT_S = 15.0
 
 class VllmBackend:
     def __init__(self, config: InferenceConfig):
+        # The Atalla build ships no FlashInfer. Upstream's top-k/top-p sampler probes it unless this switch is off, and the probe fails on
+        # the build's placeholder class (GPU run 2026-12-16: AttributeError at engine start). Set before vLLM starts its worker processes.
+        os.environ["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
         from transformers import AutoTokenizer
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.sampling_params import RequestOutputKind, SamplingParams
@@ -96,6 +100,30 @@ class VllmBackend:
                 future.result(ABORT_TIMEOUT_S * 2)
             except Exception:
                 pass
+
+    def generate_json(self, messages: list[dict], schema: dict, max_tokens: int) -> str:
+        """One greedy reply constrained to ``schema`` by vLLM's guided decoding. The text is still untrusted: the caller parses it."""
+        from vllm.sampling_params import StructuredOutputsParams
+
+        if self._llm is None:
+            raise EngineUnavailableError("model not loaded")
+        prompt = self._tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        params = self._sampling_params(max_tokens=max_tokens, temperature=0.0, structured_outputs=StructuredOutputsParams(json=schema))
+        llm, rid = self._llm, f"atalla-{uuid.uuid4().hex}"
+
+        async def run() -> str:
+            text = ""
+            async for output in llm.generate({"prompt": prompt}, params, rid):
+                if output.finished:
+                    text = output.outputs[0].text
+            return text
+
+        future = asyncio.run_coroutine_threadsafe(run(), self._loop)
+        try:
+            return future.result(ABORT_TIMEOUT_S * 4)
+        except Exception as error:
+            future.cancel()
+            raise EngineUnavailableError(f"vLLM structured generation failed: {type(error).__name__}") from error
 
     def close(self) -> None:
         llm, self._llm = self._llm, None
