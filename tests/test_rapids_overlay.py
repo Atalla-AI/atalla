@@ -15,8 +15,8 @@ def test_overlay_must_be_an_absolute_existing_folder_others_cannot_write(tmp_pat
     for bad in ("relative/dir", tmp_path / "missing"):
         with pytest.raises(EngineUnavailableError, match="absolute"):
             rapids.checked_overlay(bad)
-    os.chmod(tmp_path, 0o777)
-    with pytest.raises(EngineUnavailableError, match="world-writable"):
+    os.chmod(tmp_path, 0o775)
+    with pytest.raises(EngineUnavailableError, match="writable by group or others"):
         rapids.checked_overlay(tmp_path)
 
 

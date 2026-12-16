@@ -58,9 +58,15 @@ class _HFBackend:
         if temperature > 0.0:
             options["temperature"] = temperature
 
+        failure: list[BaseException] = []
+
         def run():
-            with torch.inference_mode():
-                self._model.generate(**encoded, **options)
+            try:
+                with torch.inference_mode():
+                    self._model.generate(**encoded, **options)
+            except BaseException as error:   # without this the streamer is never ended and the consumer waits forever
+                failure.append(error)
+                streamer.end()
 
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
@@ -68,6 +74,8 @@ class _HFBackend:
             yield from streamer
         finally:
             thread.join(timeout=30)
+        if failure:
+            raise EngineUnavailableError(f"generation failed: {type(failure[0]).__name__}") from None
 
     def close(self) -> None:
         self._model = None

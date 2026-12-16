@@ -63,14 +63,14 @@ def configured_python() -> Path | None:
 
 def checked_overlay(raw: Path | str | None) -> Path | None:
     """A ``pip/uv install --target`` folder the worker puts first on its import path (RAPIDS beside an untouched platform).
-    It is code that will run, so it must be an absolute directory that no other user can write to."""
+    It is code that will run, so it must be an absolute directory that only its owner can write to."""
     if not raw:
         return None
     path = Path(raw)
     if not path.is_absolute() or not path.is_dir():
         raise EngineUnavailableError("ATALLA_RAPIDS_OVERLAY must be an absolute path to an existing directory")
-    if path.stat().st_mode & stat.S_IWOTH:
-        raise EngineUnavailableError("ATALLA_RAPIDS_OVERLAY is world-writable; refusing to import from it")
+    if path.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise EngineUnavailableError("ATALLA_RAPIDS_OVERLAY is writable by group or others; refusing to import from it (chmod go-w)")
     return path
 
 

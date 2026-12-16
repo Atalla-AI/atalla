@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.0a13 (candidate, unreleased)
+## 0.1.0a14 (candidate, unreleased)
+
+Includes the unreleased 0.1.0a13 candidate (commit cbe1104, published only to Hugging Face).
 
 Fixed
 - The RAPIDS worker runs with `python -I`, which ignores `PYTHONPATH`, so an overlay folder was invisible to it. `ATALLA_RAPIDS_OVERLAY`
@@ -8,6 +10,11 @@ Fixed
 - vLLM generation: cancel and a new wall-clock `request_timeout_s` take effect while the engine is silent; the prompt is fitted to the context
   window; `close()` stops a generation in progress before shutting down; the finish reason is vLLM's; a dead engine reports `ERROR`.
 - Tool proposals: argument types and dataset access are validated, and approval is refused when the dataset is gone.
+- RAPIDS: a user column named `__pos`/`__size` is no longer overwritten by dedupe or aggregation; `n_unique` counts null and an all-null
+  `sum` is 0, as on the CPU engine (checked CPU against GPU on SM120 from the source tree).
+- An overlay folder writable by its group is refused. A cancelled chat no longer runs or returns a tool proposal. A failing Transformers
+  generation thread raises instead of hanging. Remote adapter: cleartext http only to loopback; an unsendable credential is not echoed.
+  Native numeric scan refuses a short validity mask; a missing NumPy falls back to CPU.
 
 Added
 - `python -m atalla.inference.admission`: installed-stack report (versions, shadowed copies, RECORD hashes, import origins).
