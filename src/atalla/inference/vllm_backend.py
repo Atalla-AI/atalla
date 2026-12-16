@@ -39,7 +39,8 @@ class VllmBackend:
         self._thread.start()
         args = AsyncEngineArgs(model=config.model_id, revision=config.revision, dtype=config.dtype, max_model_len=config.max_model_len,
                                gpu_memory_utilization=config.gpu_memory_utilization, max_num_seqs=config.max_num_seqs,
-                               tensor_parallel_size=1, pipeline_parallel_size=1, trust_remote_code=False, enforce_eager=config.enforce_eager)
+                               tensor_parallel_size=1, pipeline_parallel_size=1, trust_remote_code=False, enforce_eager=config.enforce_eager,
+                               attention_backend=config.attention_backend)   # explicit: automatic selection must never reach a Flash-family backend
 
         async def build():
             return AsyncLLM.from_engine_args(args)
