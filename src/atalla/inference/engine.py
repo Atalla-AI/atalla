@@ -2,6 +2,7 @@
 as a real backend. ``VllmEngine`` imports vLLM only inside ``load`` (module ``vllm_backend``) and refuses when gates fail."""
 
 import threading
+from collections import OrderedDict
 from collections.abc import Iterator
 from typing import Protocol
 
@@ -26,8 +27,9 @@ def collect(engine: Engine, request: ChatRequest) -> ChatResponse:
     text = "".join(parts)
     if getattr(engine, "was_cancelled", lambda _r: False)(request.request_id):
         reason = "cancelled"
-    elif len(parts) >= request.max_tokens:
-        reason = "length"
+    else:
+        reported = getattr(engine, "finish_reason", lambda _r: None)(request.request_id)
+        reason = reported or ("length" if len(parts) >= request.max_tokens else "stop")
     return ChatResponse(request_id=request.request_id, model_id=request.model_id, text=text,
                         finish_reason=reason, provenance=provenance)
 
@@ -65,6 +67,10 @@ class FakeInferenceEngine:
         self.closed = True
 
 
+MAX_REMEMBERED = 512
+CLOSE_DRAIN_S = 30.0
+
+
 class VllmEngine:
     """Real vLLM backend. Refuses to load unless every gate passes; its replies are UNVERIFIED until a vLLM run has evidence.
 
@@ -74,9 +80,11 @@ class VllmEngine:
     def __init__(self, config: InferenceConfig, sm: tuple[int, int] | None = None, torch_cuda: str | None = None, backend=None):
         self.config, self.sm, self.torch_cuda = config, sm, torch_cuda
         self._injected, self._backend = backend, None
-        self._cancelled: set[str] = set()
+        self._cancelled: OrderedDict[str, None] = OrderedDict()   # bounded: ids are remembered, not kept forever
+        self._finished: OrderedDict[str, str] = OrderedDict()
         self._lock = threading.Lock()
         self._busy = threading.Lock()
+        self._closing = threading.Event()
 
     @property
     def _label(self) -> str:
@@ -85,10 +93,13 @@ class VllmEngine:
     def health(self) -> RuntimeHealth:
         if self._backend is None:
             return RuntimeHealth(state="OFFLINE", provenance="UNVERIFIED", detail="model not loaded")
+        if getattr(self._backend, "errored", False):
+            return RuntimeHealth(state="ERROR", provenance=self._label, backend="vllm", detail="the vLLM engine stopped; close and load again")
         detail = "MOCKED backend injected by a test" if self._injected is not None else "vLLM backend: replies are UNVERIFIED (not tied to recorded evidence)"
         return RuntimeHealth(state="READY", provenance=self._label, backend="vllm", detail=detail)
 
     def load(self):
+        self._closing.clear()
         if self._injected is None:
             if self.sm is None and self.torch_cuda is None:
                 self.sm, self.torch_cuda = compat.measure()   # measured here, never assumed; unknown stays a refusal
@@ -118,6 +129,11 @@ class VllmEngine:
         with self._lock:
             return request_id in self._cancelled
 
+    def finish_reason(self, request_id: str) -> str | None:
+        """"stop" or "length" as vLLM reported it, when the request ran to the end."""
+        with self._lock:
+            return self._finished.get(request_id)
+
     def propose(self, request: ChatRequest) -> list[ToolProposal]:
         """At most one tool proposal for a request that opted into datasets, from guided JSON. Never executed here."""
         if self._backend is None or not request.dataset_ids or not hasattr(self._backend, "generate_json"):
@@ -131,7 +147,7 @@ class VllmEngine:
             text = self._backend.generate_json(messages, structured.proposal_schema(request.dataset_ids), 256)
         finally:
             self._busy.release()
-        return structured.parse_proposal(text)
+        return structured.parse_proposal(text, request.dataset_ids)
 
     def stream(self, request: ChatRequest) -> Iterator[ChatDelta]:
         if self._backend is None:
@@ -142,21 +158,38 @@ class VllmEngine:
             raise EngineUnavailableError("the engine serves one generation at a time")
         try:
             messages = [{"role": m.role, "content": m.content} for m in request.messages]
-            pieces = self._backend.generate_stream(messages, request.max_tokens, request.temperature, lambda: self.was_cancelled(request.request_id))
+            backend = self._backend
+            stop = lambda: self._closing.is_set() or self.was_cancelled(request.request_id)   # noqa: E731
+            pieces = backend.generate_stream(messages, request.max_tokens, request.temperature, stop)
             for index, piece in enumerate(pieces):
                 if piece:
                     yield ChatDelta(request_id=request.request_id, index=index, text=piece, provenance=self._label)
+            reason = getattr(backend, "last_finish", None)
+            if reason in ("stop", "length"):
+                with self._lock:
+                    self._finished[request.request_id] = reason
+                    while len(self._finished) > MAX_REMEMBERED:
+                        self._finished.popitem(last=False)
         finally:
             self._busy.release()
 
     def cancel(self, request_id: str) -> None:
         with self._lock:
-            self._cancelled.add(request_id)
+            self._cancelled[request_id] = None
+            while len(self._cancelled) > MAX_REMEMBERED:
+                self._cancelled.popitem(last=False)
 
     def close(self) -> None:
-        if self._backend is not None:
-            self._backend.close()
-        self._backend = None
+        """Stop the generation in progress, wait for it to leave the backend, then shut vLLM down."""
+        self._closing.set()
+        drained = self._busy.acquire(timeout=CLOSE_DRAIN_S)
+        try:
+            backend, self._backend = self._backend, None
+            if backend is not None:
+                backend.close()
+        finally:
+            if drained:
+                self._busy.release()
 
 
 def create_engine(config: InferenceConfig | None = None, mock: bool = False, backend: str = "vllm") -> Engine:

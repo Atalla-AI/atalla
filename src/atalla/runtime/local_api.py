@@ -17,9 +17,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from ..capabilities import registry
 from ..core import graph, planner
+from ..config import cpu_only
 from ..core.registry import OPERATIONS
 from ..datasets import ingestion, profiling
-from ..engines import duckdb_sql
+from ..engines import duckdb_sql, rapids
 from ..exceptions import AtallaError, ConflictError, PipelineValidationError, SecurityError
 from ..integrations import marimo as marimo_export
 from ..quality.assess import assess
@@ -122,10 +123,22 @@ class Runtime:
     def get_datasets_profile(self, query):
         item = self.workspace.dataset(query["id"])
         path = self.workspace.path(item["path"])
-        result = profiling.profile(ingestion.read(path))
+        frame = ingestion.read(path)
+        result = profiling.profile(frame)
         from ..artifacts.manifest import sha256_file
 
-        return {**result, "dataset": item, "sha256": sha256_file(path)}
+        return {**result, "dataset": item, "sha256": sha256_file(path), "compute": self._gpu_check(frame, result)}
+
+    def _gpu_check(self, frame, profile: dict) -> dict:
+        """Which backend stands behind the profile. The CPU always computes it; with a RAPIDS interpreter configured the exactly
+        reproducible fields are recomputed on the GPU and compared. A GPU problem is reported with its reason, never hidden."""
+        if cpu_only() or rapids.configured_python() is None:
+            return {"backend": "cpu", "gpu_verified_fields": [], "reason": "no RAPIDS worker is configured"}
+        try:
+            checked = rapids.verify_profile(frame.collect() if hasattr(frame, "collect") else frame, profile, rapids.RapidsWorker())["rapids"]
+        except AtallaError as error:
+            return {"backend": "cpu", "gpu_verified_fields": [], "reason": str(error)[:300]}
+        return {"backend": checked["backend"], "gpu_verified_fields": checked["gpu_verified_fields"], "reason": None}
 
     def get_quality(self, query):
         return assess(self.workspace.dataset_path(query["id"]),

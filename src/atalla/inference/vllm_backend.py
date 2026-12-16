@@ -14,6 +14,7 @@ import asyncio
 import os
 import queue
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 
@@ -23,6 +24,7 @@ from .config import InferenceConfig
 _DONE = object()
 LOAD_TIMEOUT_S = 900.0
 ABORT_TIMEOUT_S = 15.0
+POLL_S = 0.1   # how often a waiting consumer looks at cancel/deadline; independent of whether the engine produces anything
 
 
 class VllmBackend:
@@ -58,23 +60,48 @@ class VllmBackend:
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._thread.join(timeout=10)
 
+    @property
+    def errored(self) -> bool:
+        """True when vLLM reports its engine dead; the process needs a reload."""
+        return bool(getattr(self._llm, "errored", False))
+
+    def _fit(self, messages: list[dict], max_tokens: int) -> tuple[str, int]:
+        """Render the prompt inside the context window: drop the oldest turns first (system messages and the latest message stay),
+        then shorten the reply. A latest message that cannot fit at all is refused, never silently cut."""
+        messages, window = list(messages), self._config.max_model_len
+        while True:
+            prompt = self._tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            used = len(self._tokenizer.encode(prompt, add_special_tokens=False))
+            if used + max_tokens <= window:
+                return prompt, max_tokens
+            older = [i for i, m in enumerate(messages[:-1]) if m["role"] != "system"]
+            if not older:
+                break
+            first = older[0]
+            del messages[first]
+            if first < len(messages) - 1 and messages[first]["role"] == "assistant":   # never start history with an orphaned reply
+                del messages[first]
+        if used >= window:
+            raise EngineUnavailableError(f"the message needs {used} tokens; the context window is {window}")
+        return prompt, window - used
+
     def generate_stream(self, messages: list[dict], max_tokens: int, temperature: float, should_stop: Callable[[], bool]) -> Iterator[str]:
         if self._llm is None:
             raise EngineUnavailableError("model not loaded")
-        prompt = self._tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        self.last_finish = None
+        prompt, max_tokens = self._fit(messages, max_tokens)
+        deadline = time.monotonic() + self._config.request_timeout_s
         params = self._sampling_params(max_tokens=max_tokens, temperature=temperature, output_kind=self._delta)
         rid, pieces, llm = f"atalla-{uuid.uuid4().hex}", queue.Queue(), self._llm
 
         async def run() -> None:
             try:
                 async for output in llm.generate({"prompt": prompt}, params, rid):
-                    if should_stop():
-                        await llm.abort(rid)
-                        break
                     text = output.outputs[0].text if output.outputs else ""
                     if text:
                         pieces.put(text)
                     if output.finished:
+                        self.last_finish = getattr(output.outputs[0], "finish_reason", None) if output.outputs else None
                         break
             except BaseException as error:  # delivered to the consumer; never swallowed
                 pieces.put(error)
@@ -82,24 +109,34 @@ class VllmBackend:
                 pieces.put(_DONE)
 
         future = asyncio.run_coroutine_threadsafe(run(), self._loop)
+        ended = False   # the producer can queue _DONE before its future reads as done, so completion is tracked here
         try:
             while True:
-                item = pieces.get()
+                if should_stop():
+                    break
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise EngineUnavailableError(f"generation exceeded the {self._config.request_timeout_s:g}s request timeout")
+                try:
+                    item = pieces.get(timeout=min(POLL_S, left))
+                except queue.Empty:
+                    continue
                 if item is _DONE:
+                    ended = True
                     break
                 if isinstance(item, BaseException):
                     raise EngineUnavailableError(f"vLLM generation failed: {type(item).__name__}") from item
                 yield item
         finally:
-            if not future.done():  # consumer stopped early (cancel, disconnect, GeneratorExit): free the request
+            if not ended and not future.done():  # consumer stopped early (cancel, disconnect, GeneratorExit): free the request
                 try:
                     asyncio.run_coroutine_threadsafe(llm.abort(rid), self._loop).result(ABORT_TIMEOUT_S)
                 except Exception:  # abort failure must not mask the original outcome; close() still releases the engine
                     pass
             try:
-                future.result(ABORT_TIMEOUT_S * 2)
-            except Exception:
-                pass
+                future.result(ABORT_TIMEOUT_S)
+            except Exception:   # the producer is still blocked on a stuck engine: cancel it (vLLM aborts on CancelledError)
+                future.cancel()
 
     def generate_json(self, messages: list[dict], schema: dict, max_tokens: int) -> str:
         """One greedy reply constrained to ``schema`` by vLLM's guided decoding. The text is still untrusted: the caller parses it."""
@@ -107,7 +144,7 @@ class VllmBackend:
 
         if self._llm is None:
             raise EngineUnavailableError("model not loaded")
-        prompt = self._tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        prompt, max_tokens = self._fit(messages, max_tokens)
         params = self._sampling_params(max_tokens=max_tokens, temperature=0.0, structured_outputs=StructuredOutputsParams(json=schema))
         llm, rid = self._llm, f"atalla-{uuid.uuid4().hex}"
 
@@ -120,7 +157,7 @@ class VllmBackend:
 
         future = asyncio.run_coroutine_threadsafe(run(), self._loop)
         try:
-            return future.result(ABORT_TIMEOUT_S * 4)
+            return future.result(min(ABORT_TIMEOUT_S * 4, self._config.request_timeout_s))
         except Exception as error:
             future.cancel()
             raise EngineUnavailableError(f"vLLM structured generation failed: {type(error).__name__}") from error

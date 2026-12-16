@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -60,10 +61,25 @@ def configured_python() -> Path | None:
     return path if path.is_absolute() else None
 
 
+def checked_overlay(raw: Path | str | None) -> Path | None:
+    """A ``pip/uv install --target`` folder the worker puts first on its import path (RAPIDS beside an untouched platform).
+    It is code that will run, so it must be an absolute directory that no other user can write to."""
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute() or not path.is_dir():
+        raise EngineUnavailableError("ATALLA_RAPIDS_OVERLAY must be an absolute path to an existing directory")
+    if path.stat().st_mode & stat.S_IWOTH:
+        raise EngineUnavailableError("ATALLA_RAPIDS_OVERLAY is world-writable; refusing to import from it")
+    return path
+
+
 class RapidsWorker:
     """Run allowlisted operations in the RAPIDS interpreter, one subprocess per request."""
 
-    def __init__(self, python: Path | str | None = None, timeout: float = 300.0, worker_path: Path | str | None = None):
+    def __init__(self, python: Path | str | None = None, timeout: float = 300.0, worker_path: Path | str | None = None,
+                 overlay: Path | str | None = None):
+        self.overlay = overlay or os.environ.get("ATALLA_RAPIDS_OVERLAY")
         self.python = Path(python) if python else configured_python()
         self.timeout, self.worker_path = float(timeout), Path(worker_path or WORKER_PATH)
         self.runs: list[dict] = []  # sanitized record of every request, for evidence
@@ -90,6 +106,7 @@ class RapidsWorker:
         if output is None and op in {"filter", "dedupe_exact", "dedupe_exact_cupy"}:
             output = "mask"
         self.check_usable()
+        overlay = checked_overlay(self.overlay)
         request_id = secrets.token_hex(8)
         with tempfile.TemporaryDirectory(prefix="atalla-rapids-") as raw:
             workdir = Path(raw).resolve()
@@ -105,11 +122,13 @@ class RapidsWorker:
                     frame2.write_parquet(workdir / "input2.parquet")
                     body["input2"] = {"path": "input2.parquet", "rows": frame2.height, "columns": frame2.columns,
                                       "sha256": hashlib.sha256((workdir / "input2.parquet").read_bytes()).hexdigest()}
+            if overlay:
+                body["overlay"] = str(overlay)   # the worker runs with -I, which ignores PYTHONPATH: the folder is named explicitly
             if output:
                 body["output"] = {"path": "mask.parquet" if output == "mask" else "result.parquet"}
             (workdir / "request.json").write_text(json.dumps(body))
             record = {"request_id": request_id, "op": op, "worker_sha256": worker_sha256(self.worker_path),
-                      "input_sha256": input_sha, "status": "not_run", "error_code": None,
+                      "input_sha256": input_sha, "status": "not_run", "error_code": None, "overlay": overlay is not None,
                       "same_interpreter": Path(self.python).resolve() == Path(sys.executable).resolve() if sys.executable else None}
             self.runs.append(record)
             try:

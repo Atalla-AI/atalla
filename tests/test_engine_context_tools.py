@@ -93,3 +93,29 @@ def test_backend_disables_the_flashinfer_sampler_before_importing_vllm(monkeypat
     with pytest.raises(ImportError):
         VllmBackend(InferenceConfig(model_id=MODEL, revision=PINNED))
     assert os.environ["VLLM_USE_FLASHINFER_SAMPLER"] == "0"
+
+
+@pytest.mark.parametrize("reply", [
+    '{"tool": "dataset_profile", "arguments": {"dataset_id": "payroll"}}',          # a dataset the request did not opt into
+    '{"tool": "dataset_profile", "arguments": {"dataset_id": ["sales"]}}',
+    '{"tool": "dataset_profile", "arguments": {}}',
+    '{"tool": "pipeline_draft_save", "arguments": {"pipeline_id": "../x", "spec": "s"}}',
+])
+def test_arguments_outside_the_request_permissions_give_no_proposal(reply):
+    chat, _ = service(reply)
+    assert [e for e, _ in events(chat)] == ["status", "delta", "done"]
+
+
+def test_approval_is_rejected_when_the_dataset_is_gone():
+    present = {"sales"}
+
+    def provider(ids):
+        if not set(ids) <= present:
+            raise ValueError("unknown dataset")
+        return "meta"
+
+    chat, _ = service(json.dumps({"tool": "dataset_profile", "arguments": {"dataset_id": "sales"}}), provider)
+    proposal = [d["proposal"] for e, d in events(chat) if e == "proposal"][0]
+    present.clear()
+    decision = chat.approve({"proposal_id": proposal["proposal_id"], "approved": True, "workspace_id": "local"})
+    assert decision["decision"] == "REJECTED" and decision["executed"] is False

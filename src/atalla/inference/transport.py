@@ -136,7 +136,8 @@ class ChatService:
             for proposal in [] if cancelled else self._propose(request, provenance):
                 yield frame("proposal", seq, request_id=request.request_id, proposal=proposal.model_dump(exclude={"schema_version"}), provenance=provenance)
                 seq += 1
-            yield frame("done", seq, request_id=request.request_id, finish="cancelled" if cancelled else "stop", tokens=len(text_parts), provenance=provenance)
+            reported = getattr(self.engine, "finish_reason", lambda _r: None)(request.request_id)
+            yield frame("done", seq, request_id=request.request_id, finish="cancelled" if cancelled else reported or "stop", tokens=len(text_parts), provenance=provenance)
         finally:
             # GeneratorExit (client went away) lands here: stop the engine so the GPU is not left generating for nobody.
             if self.engine is not None:
@@ -200,7 +201,10 @@ class ChatService:
             raise ChatError(404, "no such pending proposal (unknown, expired or already decided)")
         try:
             spec = tools.authorize(proposal, approval, self.workspace_id)
-        except SecurityError as error:
+            dataset = proposal.arguments.get("dataset_id")
+            if dataset and self.context_provider is not None and not isinstance(self.engine, FakeInferenceEngine):
+                self.context_provider([dataset])        # the dataset may have been deleted or replaced since the proposal
+        except (SecurityError, ValueError) as error:
             return {"proposal_id": approval.proposal_id, "decision": "REJECTED", "reason": str(error), "executed": False}
         return {"proposal_id": approval.proposal_id, "decision": "APPROVED", "tool": spec.name, "mutating": spec.mutating, "executed": False,
                 "arguments": proposal.arguments,
