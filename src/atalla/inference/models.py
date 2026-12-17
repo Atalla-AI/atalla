@@ -12,11 +12,11 @@ _CANDIDATES = {
                                    "validated_backends": ("transformers-reference", "vllm")},
     # Qwen3.5-4B (hybrid linear-attention + full-attention, multimodal-capable checkpoint). Official card: Apache-2.0, ungated. Pinned to the
     # commit c7429d5a (weights byte-identical to the 851bf6e8 branch head: same LFS object ids). Atalla serves it TEXT ONLY (the vision tower is
-    # not loaded) with thinking disabled in the chat template. `validated_backends` stays empty until the exact revision has recorded GPU
-    # evidence through VllmEngine; a direct-vLLM probe is a diagnostic, not that evidence.
+    # not loaded) with thinking disabled in the chat template. `validated_backends` lists "vllm" since 2026-12-18: the exact revision ran
+    # through VllmEngine from the installed a15 wheel on the RTX PRO 6000 (12/12 engine checks incl. asserted long-context retrieval; FP16, 4096 ctx).
     "Qwen/Qwen3.5-4B": {"license": "apache-2.0", "est_vram_mib": 12288,
                         "revision": "c7429d5a8ed57f4a9cfdaf1af76a8943eba0ae97",
-                        "validated_backends": (),
+                        "validated_backends": ("vllm",),
                         "engine_args": {"language_model_only": True},
                         "chat_template_kwargs": {"enable_thinking": False}},
 }

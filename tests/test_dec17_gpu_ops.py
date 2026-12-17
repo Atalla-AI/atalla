@@ -55,7 +55,7 @@ def test_qwen35_is_allowlisted_at_the_pinned_commit_and_is_not_yet_validated():
     assert revision == "c7429d5a8ed57f4a9cfdaf1af76a8943eba0ae97"
     InferenceConfig(model_id=model, revision=revision, dtype="float16", max_model_len=4096, gpu_memory_utilization=0.45)   # accepted by the schema
     info = models.model_info(model, revision)
-    assert info.license == "apache-2.0" and info.validated_backends == ()   # no engine evidence recorded in the allowlist yet
+    assert info.license == "apache-2.0" and info.validated_backends == ("vllm",)   # 2026-12-18: VllmEngine evidence from the installed a15 wheel
     assert models.engine_args(model) == {"language_model_only": True}
     assert models.chat_template_kwargs(model) == {"enable_thinking": False}
 
