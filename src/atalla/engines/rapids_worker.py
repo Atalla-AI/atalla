@@ -25,9 +25,12 @@ from pathlib import Path
 PROTOCOL = "atalla.rapids-worker/1"
 WORKER_VERSION = "3"
 OPERATIONS = ("probe", "filter", "dedupe_exact", "dedupe_exact_cupy", "profile", "aggregate", "jaccard_pairs", "cuvs_search",
-              "diag_cudf_polars", "diag_dask_cudf", "diag_rmm", "diag_cuml_kmeans", "diag_cugraph_pagerank")
+              "diag_cudf_polars", "diag_dask_cudf", "diag_rmm", "diag_cuml_kmeans", "diag_cugraph_pagerank",
+              "diag_cupy_reduce", "diag_pylibraft", "diag_cuvs_distance", "diag_nvforest", "diag_raft_dask", "diag_cucim", "analytics_synthetic")
 CUDF_OPERATIONS = ("filter", "dedupe_exact", "profile", "aggregate", "diag_cudf_polars", "diag_dask_cudf", "diag_cuml_kmeans",
-                   "diag_cugraph_pagerank")  # everything else needs CuPy (and cuVS for cuvs_search) only
+                   "diag_cugraph_pagerank", "analytics_synthetic")
+# Operations whose native libraries need the NVIDIA wheel libraries opened (by absolute path) BEFORE anything else is imported.
+PRELOAD_FIRST = ("diag_cuml_kmeans", "diag_cugraph_pagerank", "diag_pylibraft", "diag_cuvs_distance", "diag_nvforest", "diag_raft_dask", "diag_cucim")  # everything else needs CuPy (and cuVS for cuvs_search) only
 MAX_DEDUPE_ROWS = 5_000_000
 MAX_DEDUPE_BYTES = 64 * 1024 * 1024
 MAX_JACCARD_ROWS = 20000
@@ -641,10 +644,210 @@ def op_diag_cugraph_pagerank(workdir, request, cupy, cudf):
                        "semantics": "directed, unweighted, explicit edge list (src,dst)"}}
 
 
+# --- generated, deterministic workloads (nothing is read from the caller: no paths, no rows) ---------------------------------
+MAX_SYNTHETIC_ROWS = 200_000
+REGIONS = ("North", "South", "East", "West")
+
+
+def synthetic_transactions(rows: int, seed: int):
+    """Deterministic synthetic transactions in exact integer cents: region (4), day (1..30) and amount 1.00-999.99."""
+    import numpy as np
+
+    if not 1_000 <= rows <= MAX_SYNTHETIC_ROWS:
+        raise WorkerError("UNSUPPORTED_OPERATION", f"rows must be 1000..{MAX_SYNTHETIC_ROWS}")
+    if not 0 <= seed < 2**31:
+        raise WorkerError("UNSUPPORTED_OPERATION", "seed must be 0..2^31-1")
+    rng = np.random.default_rng(seed)
+    return (rng.integers(0, 4, rows, dtype=np.int32), rng.integers(1, 31, rows, dtype=np.int32), rng.integers(100, 100_000, rows, dtype=np.int64))
+
+
+def op_analytics_synthetic(workdir, request, cupy, cudf):
+    """Group-by sums, de-duplication and a Parquet round trip on synthetic transactions, each compared with a NumPy reference."""
+    import hashlib
+
+    import numpy as np
+
+    params = request["params"]
+    rows, seed = int(params["rows"]), int(params.get("seed", 42))
+    region, day, amount = synthetic_transactions(rows, seed)
+    digest = hashlib.sha256(region.tobytes() + day.tobytes() + amount.tobytes()).hexdigest()
+    started = time.perf_counter()
+    expected_region = np.zeros(4, dtype=np.int64)
+    expected_day = np.zeros(31, dtype=np.int64)
+    np.add.at(expected_region, region, amount)
+    np.add.at(expected_day, day, amount)
+    reference_unique = len(np.unique(np.column_stack((region, day, amount)), axis=0))
+    cpu_seconds = time.perf_counter() - started
+
+    def gpu_pass():
+        begin = time.perf_counter()
+        frame = cudf.DataFrame({"region": region, "day": day, "amount": amount})
+        by_region = frame.groupby("region")["amount"].sum().sort_index().to_numpy()
+        by_day = frame.groupby("day")["amount"].sum().sort_index().to_numpy()
+        unique = len(frame.drop_duplicates())
+        cupy.cuda.runtime.deviceSynchronize()
+        return frame, by_region, by_day, unique, time.perf_counter() - begin
+
+    _, _, _, _, first = gpu_pass()          # first pass includes kernel compilation and allocator warm-up
+    frame, by_region, by_day, unique, warm = gpu_pass()
+    if not np.array_equal(by_region, expected_region) or not np.array_equal(by_day, expected_day[1:]) or unique != reference_unique:
+        raise WorkerError("CPU_REFERENCE_MISMATCH", "the GPU result differs from the NumPy reference")
+    path = workdir / "synthetic.parquet"
+    frame.to_parquet(path)
+    again = cudf.read_parquet(path)
+    if not frame.equals(again):
+        raise WorkerError("PARQUET_ROUNDTRIP_MISMATCH", "cuDF Parquet round trip changed the data")
+    return {"result": {"synthetic": True, "rows": rows, "seed": seed, "input_sha256": digest, "unique_rows": unique,
+                       "duplicates": rows - unique, "total_cents": int(by_region.sum()),
+                       "by_region": [{"region": r, "cents": int(v)} for r, v in zip(REGIONS, by_region)],
+                       "by_day": [{"day": i + 1, "cents": int(v)} for i, v in enumerate(by_day)],
+                       "parquet_roundtrip_equal": True, "parquet_bytes": path.stat().st_size,
+                       "gpu_seconds_first": round(first, 4), "gpu_seconds_warm": round(warm, 4), "cpu_reference_seconds": round(cpu_seconds, 4),
+                       "reference_match": True,
+                       "note": "timings are measured on this run only; the CPU figure is the NumPy reference and not a tuned CPU baseline"}}
+
+
+def op_diag_cupy_reduce(workdir, request, cupy, cudf):
+    import numpy as np
+
+    rows = int(request["params"].get("rows", 1_000_000))
+    if not 1_000 <= rows <= 4_000_000:
+        raise WorkerError("UNSUPPORTED_OPERATION", "rows must be 1000..4000000")
+    values = np.random.default_rng(int(request["params"].get("seed", 1))).integers(-1000, 1000, rows, dtype=np.int64)
+    total = int(cupy.asarray(values).sum().item())
+    cupy.cuda.runtime.deviceSynchronize()
+    if total != int(values.sum()):
+        raise WorkerError("CPU_REFERENCE_MISMATCH", "CuPy sum differs from NumPy")
+    return {"result": {"rows": rows, "sum": total, "reference_match": True}}
+
+
+def op_diag_pylibraft(workdir, request, cupy, cudf):
+    import numpy as np
+    from pylibraft.common import Handle, device_ndarray
+    from pylibraft.random import rmat
+
+    handle = Handle()
+    host = np.arange(1000, dtype=np.float32).reshape(100, 10)
+    device_array = device_ndarray(host)
+    handle.sync()
+    if not np.array_equal(device_array.copy_to_host(), host):
+        raise WorkerError("CPU_REFERENCE_MISMATCH", "pylibraft device array round trip changed the data")
+    edges = device_ndarray.empty((256, 2), dtype=np.int32)
+    rmat(edges, device_ndarray(np.full(16, 0.25, dtype=np.float32)), 4, 4, seed=1, handle=handle)
+    handle.sync()
+    found = edges.copy_to_host()
+    if found.shape != (256, 2) or found.min() < 0 or found.max() >= 16:
+        raise WorkerError("CPU_REFERENCE_MISMATCH", "RMAT edges outside the 16-vertex graph")
+    return {"result": {"roundtrip_equal": True, "rmat_edges": int(found.shape[0]), "vertices": 16, "handle_synchronized": True}}
+
+
+def op_diag_cuvs_distance(workdir, request, cupy, cudf):
+    """Pairwise distances. In RAPIDS 26.12 this lives in cuVS (``pylibraft.distance`` no longer exists)."""
+    import numpy as np
+    from cuvs.distance import pairwise_distance
+
+    rng = np.random.default_rng(3)
+    left, right = rng.standard_normal((50, 8)).astype(np.float32), rng.standard_normal((40, 8)).astype(np.float32)
+    got = cupy.asnumpy(cupy.asarray(pairwise_distance(cupy.asarray(left), cupy.asarray(right), metric="euclidean")))
+    expected = np.sqrt(((left[:, None, :] - right[None, :, :]) ** 2).sum(-1))
+    error = float(np.abs(got - expected).max())
+    if error > 1e-4:
+        raise WorkerError("CPU_REFERENCE_MISMATCH", f"distance error {error}")
+    return {"result": {"shape": list(got.shape), "max_abs_error": error, "metric": "euclidean"}}
+
+
+def op_diag_nvforest(workdir, request, cupy, cudf):
+    """GPU forest inference of a small scikit-learn forest, compared with scikit-learn's own predictions."""
+    import numpy as np
+    import nvforest
+    from sklearn.ensemble import RandomForestClassifier
+
+    rng = np.random.default_rng(1)
+    x = rng.standard_normal((500, 6)).astype(np.float32)
+    y = (x[:, 0] + x[:, 1] > 0).astype(np.int32)
+    model = RandomForestClassifier(n_estimators=8, max_depth=5, random_state=0).fit(x, y)
+    forest = nvforest.load_from_sklearn(model, device="gpu")
+    predicted = forest.predict(x)
+    predicted = cupy.asnumpy(predicted) if hasattr(predicted, "__cuda_array_interface__") else np.asarray(predicted)
+    agreement = float((predicted.astype(int).ravel() == model.predict(x)).mean())
+    if agreement != 1.0:
+        raise WorkerError("CPU_REFERENCE_MISMATCH", f"forest agreement {agreement}")
+    return {"result": {"forest": type(forest).__name__, "trees": 8, "rows": 500, "agreement_with_sklearn": agreement}}
+
+
+RAFT_DASK_CHILD = """
+import json, sys
+sys.path[:0] = json.loads(sys.argv[1])
+from dask.distributed import Client
+from dask_cuda import LocalCUDACluster
+from raft_dask.common import Comms
+with LocalCUDACluster(CUDA_VISIBLE_DEVICES="0", n_workers=1, processes=True, silence_logs=40) as cluster, Client(cluster) as client:
+    comms = Comms(client=client)
+    comms.init()
+    try:
+        print(json.dumps({"workers": len(client.scheduler_info()["workers"]), "comms_initialized": bool(comms.sessionId)}))
+    finally:
+        comms.destroy()
+"""
+RAFT_DASK_TIMEOUT_S = 60
+
+
+def op_diag_raft_dask(workdir, request, cupy, cudf):
+    """Initialise RAFT communicators on a one-worker local CUDA cluster. This proves the init path on ONE GPU, not multi-GPU scaling.
+    It runs in a child process with a hard limit: on the molab sandbox `Comms.init()` hangs (and segfaults with NCCL debug logging)
+    on 2026-12-17 (hung on one attempt, segmentation fault on the next, in a clean environment), and a hang must become a reported
+    failure, not a stuck worker."""
+    import subprocess
+
+    child = subprocess.Popen([sys.executable, "-I", "-c", RAFT_DASK_CHILD, json.dumps(sys.path[:8])], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    try:
+        out, _ = child.communicate(timeout=RAFT_DASK_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        import os
+        import signal
+
+        os.killpg(child.pid, signal.SIGKILL)   # the cluster's worker processes are in the same group
+        child.communicate()
+        raise WorkerError("RAFT_DASK_COMMS_TIMEOUT", f"RAFT communicator initialisation did not finish in {RAFT_DASK_TIMEOUT_S} s") from None
+    if child.returncode != 0:
+        raise WorkerError("RAFT_DASK_COMMS_FAILED", f"the child process exited with status {child.returncode} (negative = killed by that signal; -11 is a segmentation fault)")
+    found = json.loads(out.strip().splitlines()[-1])
+    return {"result": {**found, "gpus": 1, "note": "single GPU: communicator setup only; multi-GPU scaling is not tested"}}
+
+
+def op_diag_cucim(workdir, request, cupy, cudf):
+    """cuCIM Gaussian filter against scikit-image. `import cucim` is probed in a child process first. Measured on molab (2026-12-17): it imports
+    in this worker's clean environment but HANGS when the notebook's LD_LIBRARY_PATH (the baseline's nvidia/cu13/lib) is inherited, so the worker
+    never inherits it; a hang must still become a reported failure, not a stuck worker."""
+    import subprocess
+
+    probe = [sys.executable, "-I", "-c", "import sys; sys.path[:0]=%r; import cucim" % (sys.path[:6],)]
+    try:
+        done = subprocess.run(probe, capture_output=True, timeout=25)
+    except subprocess.TimeoutExpired:
+        raise WorkerError("CUCIM_IMPORT_TIMEOUT", "importing cuCIM did not finish in 25 s (libcucim initializer hangs on this host)") from None
+    if done.returncode != 0:
+        raise WorkerError("CUCIM_NOT_INSTALLED", "cuCIM could not be imported")
+    import numpy as np
+    from cucim.skimage.filters import gaussian
+    from skimage.filters import gaussian as cpu_gaussian
+
+    image = np.random.default_rng(5).random((64, 64)).astype(np.float32)
+    got = cupy.asnumpy(gaussian(cupy.asarray(image), sigma=1.5, mode="nearest"))
+    error = float(np.abs(got - cpu_gaussian(image, sigma=1.5, mode="nearest")).max())
+    if error > 1e-4:
+        raise WorkerError("CPU_REFERENCE_MISMATCH", f"filter error {error}")
+    return {"result": {"shape": [64, 64], "max_abs_error": error}}
+
+
 HANDLERS = {"probe": op_probe, "filter": op_filter, "dedupe_exact": op_dedupe_exact, "dedupe_exact_cupy": op_dedupe_exact_cupy, "profile": op_profile,
             "aggregate": op_aggregate, "jaccard_pairs": op_jaccard_pairs, "cuvs_search": op_cuvs_search,
             "diag_cudf_polars": op_diag_cudf_polars, "diag_dask_cudf": op_diag_dask_cudf, "diag_rmm": op_diag_rmm,
-            "diag_cuml_kmeans": op_diag_cuml_kmeans, "diag_cugraph_pagerank": op_diag_cugraph_pagerank}
+            "diag_cuml_kmeans": op_diag_cuml_kmeans, "diag_cugraph_pagerank": op_diag_cugraph_pagerank,
+            "diag_cupy_reduce": op_diag_cupy_reduce, "diag_pylibraft": op_diag_pylibraft, "diag_cuvs_distance": op_diag_cuvs_distance,
+            "diag_nvforest": op_diag_nvforest, "diag_raft_dask": op_diag_raft_dask, "diag_cucim": op_diag_cucim,
+            "analytics_synthetic": op_analytics_synthetic}
 
 
 def handle(request: dict, workdir: Path) -> dict:
@@ -656,7 +859,7 @@ def handle(request: dict, workdir: Path) -> dict:
     started = time.perf_counter()
     components = (request.get("params") or {}).get("components") or []
     try:
-        if operation in ("diag_cuml_kmeans", "diag_cugraph_pagerank"):
+        if operation in PRELOAD_FIRST:
             preload_nvidia_libs()  # before cuDF: importing cuDF first left cuML KMeans segfaulting in fit (molab, 2026-12-16)
         import cupy
 
@@ -684,6 +887,8 @@ def main(argv: list[str]) -> int:
         request = json.loads(Path(request_path).read_text())
         response["request_id"] = request.get("request_id")
         response["op"] = request.get("op")
+        for extra in request.get("extra_overlays") or []:   # added first, so the main overlay stays ahead of them
+            sys.path.insert(0, extra)
         if request.get("overlay"):   # before any third-party import; the parent validated the folder
             sys.path.insert(0, request["overlay"])
         if request.get("input"):

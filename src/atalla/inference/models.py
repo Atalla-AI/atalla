@@ -10,7 +10,25 @@ _CANDIDATES = {
     "Qwen/Qwen2.5-0.5B-Instruct": {"license": "apache-2.0", "est_vram_mib": 2048,
                                    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
                                    "validated_backends": ("transformers-reference", "vllm")},
+    # Qwen3.5-4B (hybrid linear-attention + full-attention, multimodal-capable checkpoint). Official card: Apache-2.0, ungated. Pinned to the
+    # commit c7429d5a (weights byte-identical to the 851bf6e8 branch head: same LFS object ids). Atalla serves it TEXT ONLY (the vision tower is
+    # not loaded) with thinking disabled in the chat template. `validated_backends` stays empty until the exact revision has recorded GPU
+    # evidence through VllmEngine; a direct-vLLM probe is a diagnostic, not that evidence.
+    "Qwen/Qwen3.5-4B": {"license": "apache-2.0", "est_vram_mib": 12288,
+                        "revision": "c7429d5a8ed57f4a9cfdaf1af76a8943eba0ae97",
+                        "validated_backends": (),
+                        "engine_args": {"language_model_only": True},
+                        "chat_template_kwargs": {"enable_thinking": False}},
 }
+
+
+def engine_args(model_id: str) -> dict:
+    """Extra vLLM engine arguments this model needs (e.g. text-only mode). Fixed in code, never taken from a request."""
+    return dict(_CANDIDATES[model_id].get("engine_args", {}))
+
+
+def chat_template_kwargs(model_id: str) -> dict:
+    return dict(_CANDIDATES[model_id].get("chat_template_kwargs", {}))
 
 
 def pinned_revision(model_id: str) -> str:
