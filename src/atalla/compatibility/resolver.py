@@ -53,7 +53,7 @@ def dry_run(snapshot: dict, requirements: list[str], *, runner=executor.default_
     with tempfile.TemporaryDirectory() as folder:
         constraints, report = Path(folder) / "constraints.txt", Path(folder) / "report.json"
         constraints.write_text("\n".join(constraint_lines(snapshot)) + "\n")
-        args = [sys.executable, "-m", "pip", "install", "--dry-run", "--report", str(report), "--only-binary=:all:", "--no-input",
+        args = [sys.executable, "-m", "atalla.compatibility.guarded_pip", "install", "--dry-run", "--report", str(report), "--only-binary=:all:", "--no-input",
                 "--disable-pip-version-check", "-c", str(constraints)]
         if nvidia_index:
             args += ["--extra-index-url", NVIDIA_INDEX_URL]

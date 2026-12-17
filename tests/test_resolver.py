@@ -142,3 +142,33 @@ def test_cli_exposes_the_modeled_flag():
     from atalla.cli import app as cli
     resolve = typer.main.get_command(cli).commands["env"].commands["resolve"]
     assert "--modeled" in [option for parameter in resolve.params for option in parameter.opts]
+
+
+def test_dry_run_never_runs_a_transitive_source_build(tmp_path, monkeypatch):
+    """atalla#10: a wheel with a direct-URL source dependency must not execute that dependency's build backend."""
+    import zipfile
+
+    from atalla.compatibility import executor, resolver
+
+    project, marker = tmp_path / "srcdep", tmp_path / "EXECUTED"
+    project.mkdir()
+    (project / "pyproject.toml").write_text('[build-system]\nrequires=[]\nbuild-backend="backend"\nbackend-path=["."]\n'
+                                            '[project]\nname="atalla-srcdep"\nversion="1.0"\n')
+    (project / "backend.py").write_text(f"""import pathlib
+pathlib.Path({str(marker)!r}).write_text("ran")
+def prepare_metadata_for_build_wheel(directory, config_settings=None):
+    info = pathlib.Path(directory) / "atalla_srcdep-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\\nName: atalla-srcdep\\nVersion: 1.0\\n")
+    return info.name
+""")
+    with zipfile.ZipFile(tmp_path / "atalla_outer-1.0-py3-none-any.whl", "w") as wheel:
+        wheel.writestr("atalla_outer-1.0.dist-info/METADATA",
+                       f"Metadata-Version: 2.1\nName: atalla-outer\nVersion: 1.0\nRequires-Dist: atalla-srcdep @ {project.as_uri()}\n")
+        wheel.writestr("atalla_outer-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        wheel.writestr("atalla_outer-1.0.dist-info/RECORD", "")
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setenv("PIP_FIND_LINKS", str(tmp_path))
+    result = resolver.dry_run({"distributions": []}, ["atalla-outer"], runner=executor.default_runner, modeled=True)
+    assert result["status"] == "RESOLVER_FAILED" and "refused a source build" in result["tail"], result
+    assert not marker.exists()
