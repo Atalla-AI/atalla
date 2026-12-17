@@ -268,7 +268,12 @@ def serve_command(
         help="Extra browser origin, e.g. a dev server.")] = None,
     mock_chat: Annotated[bool, typer.Option("--mock-chat", help="Enable the MOCKED chat engine (fixed text, labeled MOCKED; for UI development only).")] = False,
     chat_engine: Annotated[str, typer.Option("--chat-engine", help="none, mock or vllm. vllm loads the real vLLM engine (needs an SM 12.0 GPU and the Atalla vLLM build); a refusal leaves chat OFFLINE.")] = "none",
-    chat_model: Annotated[Optional[str], typer.Option("--chat-model", help="Allow-listed model id for --chat-engine vllm.")] = None,
+    chat_model: Annotated[Optional[str], typer.Option("--chat-model", help="Allow-listed model id for --chat-engine vllm or molab-pair.")] = None,
+    molab_pair: Annotated[bool, typer.Option("--molab-pair", help="Use the paired molab GPU notebook (official `marimo pair`) for GPU analytics and the chat model. Pairing details are read from ~/.config/atalla/pair.")] = False,
+    pair_dir: Annotated[Optional[Path], typer.Option("--pair-dir", help="Folder with session.json and marimo.token (default ~/.config/atalla/pair).")] = None,
+    molab_sdk_src: Annotated[Optional[str], typer.Option("--molab-sdk-src", help="Development only: an SDK source folder on the notebook host (absolute, under /marimo). Normally the installed wheel is used.")] = None,
+    molab_overlay: Annotated[Optional[str], typer.Option("--molab-overlay", help="RAPIDS overlay folder on the notebook host (absolute, under /marimo).")] = None,
+    molab_extra_overlay: Annotated[Optional[list[str]], typer.Option("--molab-extra-overlay", help="Further overlay folders on the notebook host.")] = None,
 ):
     """Start the local API on 127.0.0.1 and print a one-time session link."""
     from .exceptions import EngineUnavailableError
@@ -276,13 +281,29 @@ def serve_command(
     from .runtime.local_api import create_server
 
     engine = None
-    try:
-        engine = create_chat_engine("mock" if mock_chat else chat_engine, chat_model)
-    except EngineUnavailableError as error:
-        typer.echo(f"chat: engine refused, chat stays OFFLINE: {error}")
-    if engine is not None:
+    bridge = None
+    if molab_pair:
+        from .inference import models
+        from .runtime.molab_bridge import BridgeConfig, MolabBridge, PairChatEngine, PairSession, PairTransport
+
+        try:
+            bridge = MolabBridge(PairTransport(PairSession.load(pair_dir)),
+                                 BridgeConfig(molab_sdk_src, molab_overlay, tuple(molab_extra_overlay or ())))
+            engine = PairChatEngine(bridge, chat_model or "Qwen/Qwen3.5-4B")
+            typer.echo("molab: pairing found; the GPU is contacted only when Studio asks (status, analytics jobs, model load)")
+        except EngineUnavailableError as error:
+            typer.echo(f"molab: not available: {error}")
+    else:
+        try:
+            engine = create_chat_engine("mock" if mock_chat else chat_engine, chat_model)
+        except EngineUnavailableError as error:
+            typer.echo(f"chat: engine refused, chat stays OFFLINE: {error}")
+    if engine is not None and molab_pair:
+        pass
+    elif engine is not None:
         typer.echo("chat: MOCKED engine enabled (not a model)" if (mock_chat or chat_engine == "mock") else "chat: real vLLM engine loaded (replies are UNVERIFIED until evidence)")
-    server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()), chat_engine=engine)
+    server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()), chat_engine=engine, bridge=bridge)
+    guard.on_rotate = lambda token: typer.echo(f"Session token rotated (signed out in Studio). New session token: {token}")
     typer.echo(f"Atalla runtime on http://127.0.0.1:{port} (workspace {workspace})")
     if frontend:
         typer.echo(f"Open: http://127.0.0.1:{port}/app#token={guard.token}")

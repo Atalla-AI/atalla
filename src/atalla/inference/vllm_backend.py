@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Callable, Iterator
 
 from ..exceptions import EngineUnavailableError
+from . import models
 from .config import InferenceConfig
 
 _DONE = object()
@@ -50,7 +51,8 @@ class VllmBackend:
         args = AsyncEngineArgs(model=config.model_id, revision=config.revision, dtype=config.dtype, max_model_len=config.max_model_len,
                                gpu_memory_utilization=config.gpu_memory_utilization, max_num_seqs=config.max_num_seqs,
                                tensor_parallel_size=1, pipeline_parallel_size=1, trust_remote_code=False, enforce_eager=config.enforce_eager,
-                               attention_backend=config.attention_backend)   # explicit: automatic selection must never reach a Flash-family backend
+                               attention_backend=config.attention_backend,
+                               **models.engine_args(config.model_id))   # explicit: automatic selection must never reach a Flash-family backend
 
         async def build():
             return AsyncLLM.from_engine_args(args)
@@ -74,7 +76,8 @@ class VllmBackend:
         then shorten the reply. A latest message that cannot fit at all is refused, never silently cut."""
         messages, window = list(messages), self._config.max_model_len
         while True:
-            prompt = self._tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            prompt = self._tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
+                                                         **models.chat_template_kwargs(self._config.model_id))
             used = len(self._tokenizer.encode(prompt, add_special_tokens=False))
             if used + max_tokens <= window:
                 return prompt, max_tokens

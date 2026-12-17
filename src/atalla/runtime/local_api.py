@@ -40,8 +40,13 @@ class ChatHttpError(Exception):
 
 
 class Runtime:
-    def __init__(self, workspace: Workspace, chat=None):
+    PROTOCOL = 1   # Studio <-> runtime handshake version (additive changes keep it; breaking ones raise it)
+
+    def __init__(self, workspace: Workspace, chat=None, bridge=None, chat_engine=None):
         self.workspace = workspace
+        self.bridge = bridge          # runtime.molab_bridge.MolabBridge or None (no remote GPU configured)
+        self.chat_engine = chat_engine  # the engine behind `chat`, for model load/unload routes
+        self.guard = None
         self.chat = chat  # atalla.inference.transport.ChatService or None (no chat routes beyond a truthful OFFLINE status)
         self.queries: dict[str, subprocess.Popen] = {}
         self.history: list[dict] = []
@@ -89,7 +94,49 @@ class Runtime:
     def get_health(self, query):
         from .. import __version__
 
-        return {"status": "ok", "version": __version__, "mode": "local"}
+        return {"status": "ok", "version": __version__, "mode": "local", "protocol": self.PROTOCOL, "gpu_bridge": self.bridge is not None}
+
+    # remote GPU (only when started with --molab-pair); every route is allowlisted and validated -----------------------------------
+    def _need_bridge(self):
+        if self.bridge is None:
+            raise ChatHttpError(HTTPStatus.SERVICE_UNAVAILABLE, "no molab GPU is configured: start the runtime with --molab-pair")
+        return self.bridge
+
+    def get_gpu_status(self, query):
+        if self.bridge is None:
+            return {"configured": False, "online": False}
+        return {"configured": True, **self.bridge.status(force=query.get("refresh") == "1")}
+
+    def post_gpu_jobs(self, body):
+        if set(body) - {"kind", "rows", "seed"} or body.get("kind") != "analytics":
+            raise ChatHttpError(HTTPStatus.BAD_REQUEST, "send {kind: 'analytics', rows, seed}")
+        return self._need_bridge().start_job(body.get("rows"), body.get("seed", 42))
+
+    def get_gpu_jobs(self, query):
+        return self._need_bridge().job(query.get("id", ""))
+
+    def post_gpu_jobs_cancel(self, body):
+        return self._need_bridge().cancel_job(str(body.get("id", "")))
+
+    def post_gpu_model_load(self, body):
+        self._need_bridge()
+        engine = self.chat_engine
+        if engine is None or not hasattr(engine, "load"):
+            raise ChatHttpError(HTTPStatus.SERVICE_UNAVAILABLE, "no remote chat engine is configured")
+        return engine.load()
+
+    def post_gpu_model_unload(self, body):
+        engine = self.chat_engine
+        if self.bridge is None or engine is None or not hasattr(engine, "unload"):
+            raise ChatHttpError(HTTPStatus.SERVICE_UNAVAILABLE, "no remote chat engine is configured")
+        return engine.unload()
+
+    def post_session_rotate(self, body):
+        """Sign-out: the current token stops working. The new one is printed in the terminal that runs the runtime, never returned here."""
+        if self.guard is None:
+            raise ChatHttpError(HTTPStatus.SERVICE_UNAVAILABLE, "session control is not available")
+        self.guard.rotate()
+        return {"rotated": True}
 
     def get_capabilities(self, query):
         return registry()
@@ -287,6 +334,9 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST")
+                self.send_header("Access-Control-Max-Age", "60")
+                if self.headers.get("Access-Control-Request-Private-Network") == "true":   # Private/Local Network Access preflight
+                    self.send_header("Access-Control-Allow-Private-Network", "true")
                 self.send_header("Vary", "Origin")
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -444,7 +494,7 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
 
 
 def create_server(workspace_root, port: int = 8765, static: str | None = None,
-                  allow_origins: tuple[str, ...] = (), chat_engine=None):
+                  allow_origins: tuple[str, ...] = (), chat_engine=None, bridge=None):
     """Bind to loopback only. Returns ``(server, guard)``. `chat_engine` (optional) is an atalla.inference Engine; without one the chat status is OFFLINE."""
     server = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     guard = Guard(server.server_address[1], allow_origins)
@@ -453,7 +503,8 @@ def create_server(workspace_root, port: int = 8765, static: str | None = None,
         from ..inference.transport import ChatService
 
         chat = ChatService(chat_engine, "local")
-    runtime = Runtime(Workspace(workspace_root), chat)
+    runtime = Runtime(Workspace(workspace_root), chat, bridge, chat_engine)
+    runtime.guard = guard
     if chat is not None:
         chat.context_provider = runtime.dataset_context
     server.RequestHandlerClass = make_handler(

@@ -29,7 +29,8 @@ WORKER_PATH = Path(__file__).with_name("rapids_worker.py")
 SUPPORTED = {"filter", "dedupe_exact", "profile", "aggregate"}  # executor operations (pipeline steps)
 # What each executor step needs inside the worker. dedupe_exact also has a CuPy-only path (backend cupy-gpu).
 NEEDS = {"filter": ("cudf",), "dedupe_exact": ("cudf", "cupy"), "profile": ("cudf",), "aggregate": ("cudf",)}
-OPERATIONS = SUPPORTED | {"dedupe_exact_cupy", "jaccard_pairs", "cuvs_search", "probe", "diag_cudf_polars", "diag_dask_cudf", "diag_rmm",
+OPERATIONS = SUPPORTED | {"dedupe_exact_cupy", "jaccard_pairs", "cuvs_search", "probe", "diag_cudf_polars", "diag_dask_cudf", "diag_rmm", "diag_cupy_reduce", "diag_pylibraft", "diag_cuvs_distance", "diag_nvforest",
+              "diag_raft_dask", "diag_cucim", "analytics_synthetic",
                           "diag_cuml_kmeans", "diag_cugraph_pagerank"}  # worker API (SDK functions, not pipeline steps)
 SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES")
 GPU_DEDUPE_DTYPES = (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
@@ -78,8 +79,9 @@ class RapidsWorker:
     """Run allowlisted operations in the RAPIDS interpreter, one subprocess per request."""
 
     def __init__(self, python: Path | str | None = None, timeout: float = 300.0, worker_path: Path | str | None = None,
-                 overlay: Path | str | None = None):
+                 overlay: Path | str | None = None, extra_overlays: tuple[Path | str, ...] = ()):
         self.overlay = overlay or os.environ.get("ATALLA_RAPIDS_OVERLAY")
+        self.extra_overlays = tuple(extra_overlays)   # further `--target` folders (e.g. an optional package kept out of the qualified overlay)
         self.python = Path(python) if python else configured_python()
         self.timeout, self.worker_path = float(timeout), Path(worker_path or WORKER_PATH)
         self.runs: list[dict] = []  # sanitized record of every request, for evidence
@@ -124,6 +126,8 @@ class RapidsWorker:
                                       "sha256": hashlib.sha256((workdir / "input2.parquet").read_bytes()).hexdigest()}
             if overlay:
                 body["overlay"] = str(overlay)   # the worker runs with -I, which ignores PYTHONPATH: the folder is named explicitly
+            if self.extra_overlays:
+                body["extra_overlays"] = [str(checked_overlay(extra)) for extra in self.extra_overlays]
             if output:
                 body["output"] = {"path": "mask.parquet" if output == "mask" else "result.parquet"}
             (workdir / "request.json").write_text(json.dumps(body))
@@ -484,8 +488,16 @@ def cuvs_search(base, queries, k: int, metric: str, worker: RapidsWorker, tolera
 
 # --- diagnostics (not pipeline steps) ---------------------------------------------------------------------
 def diagnostic(name: str, params: dict, worker: RapidsWorker, frame: pl.DataFrame | None = None) -> dict:
-    """Run one allowlisted diagnostic (cuDF-Polars, Dask-cuDF, RMM, cuML KMeans, cuGraph PageRank)."""
+    """Run one allowlisted diagnostic (cuDF-Polars, Dask-cuDF, RMM, cuML KMeans, cuGraph PageRank, CuPy, pylibraft, cuVS distance, nvforest,
+    raft-dask, cuCIM). Each compares its GPU result with a CPU reference inside the worker and fails closed on a mismatch."""
     if f"diag_{name}" not in OPERATIONS:
         raise EngineUnavailableError(f"unknown diagnostic {name!r}")
     response = worker.request(f"diag_{name}", params, frame)
+    return {"result": response["result"], **_evidence(worker, response)}
+
+
+def synthetic_analytics(worker: RapidsWorker, rows: int = 20_000, seed: int = 42) -> dict:
+    """Synthetic transaction analytics on the GPU (group-by sums, de-duplication, Parquet round trip), checked against a NumPy reference in
+    the worker. Nothing is read from the caller; the result carries the digest of the generated input."""
+    response = worker.request("analytics_synthetic", {"rows": int(rows), "seed": int(seed)})
     return {"result": response["result"], **_evidence(worker, response)}

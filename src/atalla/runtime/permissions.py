@@ -16,6 +16,15 @@ class Guard:
         self._allowance, self._last = float(burst), time.monotonic()
         self._lock = threading.Lock()
 
+    def rotate(self) -> None:
+        """Invalidate the session token (sign-out). Callers learn the new one only from the operator's terminal."""
+        with self._lock:
+            self.token = secrets.token_urlsafe(32)
+            if self.on_rotate:
+                self.on_rotate(self.token)
+
+    on_rotate = None
+
     def check_host(self, host: str | None) -> bool:
         """Rejects DNS-rebinding requests that arrive under another name."""
         return host in self.hosts
