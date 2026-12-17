@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0a15 (unreleased)
+
+- Security (atalla#10): the dependency dry run no longer runs a build backend for a transitive direct-URL source dependency; it refuses and reports it. Affects a14 and earlier.
+
 ## 0.1.0a14 (candidate, unreleased)
 
 Includes the unreleased 0.1.0a13 candidate (commit cbe1104, published only to Hugging Face).
