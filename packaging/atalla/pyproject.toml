@@ -1,0 +1,23 @@
+# The short install name: `pip install atalla` installs exactly the matching atalla-ai release. It contains no code.
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "atalla"
+version = "0.1.0a16"
+description = "Install name for the Atalla SDK (atalla-ai)"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.13,<3.14"
+dependencies = ["atalla-ai==0.1.0a16"]
+
+[project.optional-dependencies]
+marimo = ["atalla-ai[marimo]==0.1.0a16"]
+
+[project.urls]
+Repository = "https://github.com/Atalla-AI/atalla"
+Documentation = "https://atalla-ai.github.io/"
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
