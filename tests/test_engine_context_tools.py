@@ -34,11 +34,11 @@ def service(reply, provider=None):
     backend = Backend(reply)
     engine = VllmEngine(InferenceConfig(model_id=MODEL, revision=PINNED), backend=backend)
     engine.load()
-    return ChatService(engine, "local", provider), backend
+    return ChatService(engine, "default", provider), backend
 
 
 def events(chat, rid="req-0001", datasets=("sales",)):
-    request = chat.validate({"request_id": rid, "workspace_id": "local", "model_id": MODEL,
+    request = chat.validate({"request_id": rid, "workspace_id": "default", "model_id": MODEL,
                              "messages": [{"role": "user", "content": "profile it"}], "dataset_ids": list(datasets)})
     chat.acquire()
     out = []
@@ -54,7 +54,7 @@ def test_context_is_prepended_and_a_guided_proposal_is_only_a_proposal():
     assert backend.streamed[0] == {"role": "system", "content": "columns of sales"} and backend.streamed[1]["content"] == "profile it"
     proposal = [d["proposal"] for e, d in got if e == "proposal"][0]
     assert proposal["tool"] == "dataset_profile" and proposal["requires_confirmation"]
-    decision = chat.approve({"proposal_id": proposal["proposal_id"], "approved": True, "workspace_id": "local"})
+    decision = chat.approve({"proposal_id": proposal["proposal_id"], "approved": True, "workspace_id": "default"})
     assert decision["decision"] == "APPROVED" and decision["executed"] is False
 
 
@@ -118,5 +118,5 @@ def test_approval_is_rejected_when_the_dataset_is_gone():
     chat, _ = service(json.dumps({"tool": "dataset_profile", "arguments": {"dataset_id": "sales"}}), provider)
     proposal = [d["proposal"] for e, d in events(chat) if e == "proposal"][0]
     present.clear()
-    decision = chat.approve({"proposal_id": proposal["proposal_id"], "approved": True, "workspace_id": "local"})
+    decision = chat.approve({"proposal_id": proposal["proposal_id"], "approved": True, "workspace_id": "default"})
     assert decision["decision"] == "REJECTED" and decision["executed"] is False

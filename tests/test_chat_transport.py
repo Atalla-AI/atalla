@@ -8,7 +8,7 @@ import pytest
 
 from atalla.inference import FakeInferenceEngine
 from atalla.inference.protocol import ChatDelta
-from atalla.runtime.local_api import create_server
+from atalla.runtime.api import create_server
 
 MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
 
@@ -54,7 +54,7 @@ def call(port, token, method, path, body=None, host=None, origin=None, read=True
 
 
 def chat_body(rid, text="hello", **kw):
-    return {"request_id": rid, "workspace_id": "local", "model_id": MODEL, "messages": [{"role": "user", "content": text}], "max_tokens": 16, **kw}
+    return {"request_id": rid, "workspace_id": "default", "model_id": MODEL, "messages": [{"role": "user", "content": text}], "max_tokens": 16, **kw}
 
 
 def events(raw: bytes):
@@ -168,12 +168,12 @@ def test_tool_proposals_need_approval_are_single_use_and_never_execute(mock):
     assert set(proposals) == {"dataset_profile", "pipeline_draft_save"} and proposals["pipeline_draft_save"]["mutating"] is True
     assert all(p["requires_confirmation"] for p in proposals.values()) and all(d["provenance"] == "MOCKED" for e, d in ev)
     pid = proposals["pipeline_draft_save"]["proposal_id"]
-    denied = json.loads(call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": proposals["dataset_profile"]["proposal_id"], "approved": False, "workspace_id": "local"})[1])
+    denied = json.loads(call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": proposals["dataset_profile"]["proposal_id"], "approved": False, "workspace_id": "default"})[1])
     assert denied["decision"] == "REJECTED" and denied["executed"] is False
-    ok = json.loads(call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": pid, "approved": True, "workspace_id": "local"})[1])
+    ok = json.loads(call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": pid, "approved": True, "workspace_id": "default"})[1])
     assert ok["decision"] == "APPROVED" and ok["executed"] is False and ok["mutating"] is True
-    assert call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": pid, "approved": True, "workspace_id": "local"})[0] == 404     # replay
-    assert call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": "nope", "approved": True, "workspace_id": "local"})[0] == 404
+    assert call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": pid, "approved": True, "workspace_id": "default"})[0] == 404     # replay
+    assert call(port, guard.token, "POST", "/api/chat/approve", {"proposal_id": "nope", "approved": True, "workspace_id": "default"})[0] == 404
 
 
 def test_approval_from_another_workspace_is_rejected(mock):

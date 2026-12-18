@@ -1,7 +1,7 @@
-"""Local chat transport for Atalla Studio: server-sent events over the existing authenticated loopback runtime.
+"""Chat transport for Atalla Studio: server-sent events over the existing authenticated loopback runtime.
 
 This module holds the *logic* (validation, event framing, cancel, idempotency, tool approval). The HTTP plumbing, token, Host/Origin checks
-and rate limit stay in ``atalla.runtime.local_api``. Nothing here opens a socket, loads a model or imports a heavy runtime.
+and rate limit stay in ``atalla.runtime.api``. Nothing here opens a socket, loads a model or imports a heavy runtime.
 
 Honesty rules: with no engine configured the state is OFFLINE; a MOCKED engine is reported as ``provenance: MOCKED`` on every event and is never READY
 as a real backend; providers that are not set up say ``NOT_CONFIGURED``. A tool proposal is only ever a proposal: approving one records the decision and
@@ -41,7 +41,7 @@ class ChatError(Exception):
 
 
 class ChatService:
-    def __init__(self, engine: Engine | None = None, workspace_id: str = "local",
+    def __init__(self, engine: Engine | None = None, workspace_id: str = "default",
                  context_provider: Callable[[list[str]], str] | None = None):
         self.engine = engine
         self.context_provider = context_provider  # dataset ids -> metadata text (names and types only); raises ValueError for an unknown id
@@ -63,9 +63,9 @@ class ChatService:
             info = models.model_info(model_id, models.pinned_revision(model_id))
             listed.append(info.model_dump(exclude={"schema_version"}))
         providers = [
-            {"id": "mock" if health["provenance"] == "MOCKED" else "local", "state": health["state"], "provenance": health["provenance"],
+            {"id": "mock" if health["provenance"] == "MOCKED" else "runtime", "state": health["state"], "provenance": health["provenance"],
              "backend": health["backend"], "detail": health["detail"]},
-            {"id": "local-gpu", "state": "NOT_CONFIGURED", "detail": "no validated local GPU backend is registered in this runtime"},
+            {"id": "runtime-gpu", "state": "NOT_CONFIGURED", "detail": "no validated GPU backend is registered in this runtime"},
             {"id": "remote-serving-host", "state": "NOT_CONFIGURED", "detail": "needs a separately provisioned and authorized serving host"},
         ]
         if self.engine is not None and health["provenance"] != "MOCKED":

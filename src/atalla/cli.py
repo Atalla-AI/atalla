@@ -27,8 +27,8 @@ dataset_app = typer.Typer(no_args_is_help=True, help="Inspect and transform one 
 sql_app = typer.Typer(no_args_is_help=True, help="Restricted read-only SQL.")
 pipeline_app = typer.Typer(no_args_is_help=True, help="Validate, plan, run and export pipelines.")
 report_app = typer.Typer(no_args_is_help=True, help="Quality reports.")
-runtime_app = typer.Typer(no_args_is_help=True, help="Local runtime for Atalla Studio.")
-mcp_app = typer.Typer(no_args_is_help=True, help="Local MCP server for AI agents.")
+runtime_app = typer.Typer(no_args_is_help=True, help="Atalla runtime for Studio.")
+mcp_app = typer.Typer(no_args_is_help=True, help="MCP server for AI agents.")
 schema_app = typer.Typer(no_args_is_help=True, help="Shared JSON Schemas.")
 env_app = typer.Typer(no_args_is_help=True, help="Read-only environment inventory and dependency planning.")
 for name, group in (("dataset", dataset_app), ("sql", sql_app), ("pipeline", pipeline_app),
@@ -274,11 +274,12 @@ def serve_command(
     molab_sdk_src: Annotated[Optional[str], typer.Option("--molab-sdk-src", help="Development only: an SDK source folder on the notebook host (absolute, under /marimo). Normally the installed wheel is used.")] = None,
     molab_overlay: Annotated[Optional[str], typer.Option("--molab-overlay", help="RAPIDS overlay folder on the notebook host (absolute, under /marimo).")] = None,
     molab_extra_overlay: Annotated[Optional[list[str]], typer.Option("--molab-extra-overlay", help="Further overlay folders on the notebook host.")] = None,
+    open_studio: Annotated[bool, typer.Option("--open", help="Open the connect link for the first --allow-origin Studio in the default browser.")] = False,
 ):
-    """Start the local API on 127.0.0.1 and print a one-time session link."""
+    """Start the runtime API on 127.0.0.1 and print a one-time session link."""
     from .exceptions import EngineUnavailableError
     from .inference.engine import create_chat_engine
-    from .runtime.local_api import create_server
+    from .runtime.api import create_server
 
     engine = None
     bridge = None
@@ -287,7 +288,7 @@ def serve_command(
         from .runtime.molab_bridge import BridgeConfig, MolabBridge, PairChatEngine, PairSession, PairTransport
 
         try:
-            bridge = MolabBridge(PairTransport(PairSession.load(pair_dir)),
+            bridge = MolabBridge(PairTransport(PairSession.load(pair_dir), reload=lambda: PairSession.load(pair_dir)),
                                  BridgeConfig(molab_sdk_src, molab_overlay, tuple(molab_extra_overlay or ())))
             engine = PairChatEngine(bridge, chat_model or "Qwen/Qwen3.5-4B")
             typer.echo("molab: pairing found; the GPU is contacted only when Studio asks (status, analytics jobs, model load)")
@@ -309,12 +310,35 @@ def serve_command(
         typer.echo(f"Open: http://127.0.0.1:{port}/app#token={guard.token}")
     else:
         typer.echo(f"Session token: {guard.token}")
+        hosted = next((o for o in allow_origin or () if o.startswith("https://")), None)
+        if hosted:
+            link = f"{hosted.rstrip('/')}/app/analytics#token={guard.token}&runtime=http://127.0.0.1:{port}"
+            typer.echo(f"Connect Studio with one click: {link}")
+            if open_studio:
+                import webbrowser
+
+                webbrowser.open(link)
     typer.echo("The token grants access to this workspace. Press Ctrl+C to stop.")
     sys.stdout.flush()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         server.shutdown()
+
+
+@command(runtime_app, "doctor")
+def doctor_command(
+    port: Annotated[int, typer.Option(help="Loopback port the runtime should be on.")] = 8765,
+    pair_dir: Annotated[Optional[Path], typer.Option("--pair-dir", help="Folder with session.json and marimo.token.")] = None,
+):
+    """Say which part of Studio -> runtime -> molab GPU is not working, and what to do. Prints no token or URL."""
+    from .runtime.doctor import diagnose
+
+    results = diagnose(port, pair_dir)
+    for item in results:
+        typer.echo(f"{'OK ' if item['ok'] else 'FIX'}  {item['check']}: {item['detail']}")
+    if not all(item["ok"] for item in results):
+        raise typer.Exit(1)
 
 
 @command(mcp_app, "serve")

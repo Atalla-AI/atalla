@@ -13,7 +13,7 @@ def run(*args, cwd=None):
 
 
 def test_import_loads_no_gpu_library():
-    result = run("-c", "import sys, atalla, atalla.cli, atalla.runtime.local_api;"
+    result = run("-c", "import sys, atalla, atalla.cli, atalla.runtime.api;"
                  "print([m for m in ('cudf','cuml','cupy','cuvs','rmm','torch') if m in sys.modules])")
     assert result.stdout.strip() == "[]", result.stderr
 

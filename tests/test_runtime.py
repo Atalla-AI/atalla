@@ -6,7 +6,7 @@ import urllib.request
 
 import pytest
 
-from atalla.runtime.local_api import create_server
+from atalla.runtime.api import create_server
 from conftest import spec_for
 
 
@@ -101,7 +101,7 @@ def test_dataset_query_pipeline_and_review(api):
 def test_projects_and_pipeline_revisions(api):
     project = api("/api/projects", {"name": "Pilot"})[1]
     archived = api("/api/projects", {"id": project["id"], "archived": True})[1]
-    assert archived["archived"] and archived["name"] == "Pilot" and archived["owner"] == "local"
+    assert archived["archived"] and archived["name"] == "Pilot" and archived["owner"] == "workspace"
     spec = spec_for()
     assert api("/api/pipelines/save", {"spec": spec, "layout": {"load": [1, 2]}})[1]["revision"] == 1
     assert api("/api/pipelines/save", {"spec": spec})[1]["revision"] == 2

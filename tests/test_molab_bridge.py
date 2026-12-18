@@ -11,7 +11,7 @@ from atalla.engines import gpu_suite
 from atalla.exceptions import EngineUnavailableError, SecurityError
 from atalla.inference.protocol import ChatRequest
 from atalla.runtime import molab_agent as agent, molab_bridge as B
-from atalla.runtime.local_api import ChatHttpError, Runtime
+from atalla.runtime.api import ChatHttpError, Runtime
 from atalla.runtime.permissions import Guard
 from atalla.runtime.workspace import Workspace
 
@@ -148,7 +148,7 @@ class FakeBridge:
 
 
 def request(text="hi"):
-    return ChatRequest(request_id="req-abcdef0123", workspace_id="local", model_id=QWEN, messages=[{"role": "user", "content": text}], max_tokens=32)
+    return ChatRequest(request_id="req-abcdef0123", workspace_id="default", model_id=QWEN, messages=[{"role": "user", "content": text}], max_tokens=32)
 
 
 def test_polled_streaming_yields_chunks_in_order_and_reports_the_finish(monkeypatch):

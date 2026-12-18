@@ -1,4 +1,4 @@
-"""Local project, dataset, pipeline and run storage inside one folder."""
+"""Project, dataset, pipeline and run storage inside one folder."""
 
 import hashlib
 import json
@@ -107,7 +107,7 @@ class Workspace:
         else:
             if "name" not in changes:
                 raise AtallaError("a project needs a name")
-            project = {"id": secrets.token_hex(8), "owner": "local", "created_at": now(),
+            project = {"id": secrets.token_hex(8), "owner": "workspace", "created_at": now(),
                        "description": "", "archived": False, "datasets": [],
                        "pipelines": [], "artifacts": []}
             projects.append(project)

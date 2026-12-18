@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atalla-ai"
-version = "0.1.0a15"
-description = "Local-first AI data engineering: profile, clean, deduplicate, redact and prepare datasets"
+version = "0.1.0a16"
+description = "AI data engineering: profile, clean, deduplicate, redact and prepare datasets"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

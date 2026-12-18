@@ -1,4 +1,4 @@
-"""Local controller for a paired molab GPU notebook, over the OFFICIAL ``marimo pair execute`` CLI and nothing else.
+"""Controller for a paired molab GPU notebook, over the OFFICIAL ``marimo pair execute`` CLI and nothing else.
 
 Topology: Studio (browser) -> authenticated loopback runtime (this process) -> ``marimo pair execute`` -> the notebook host.
 What it is: a polled, authenticated bridge. Every call is one ``pair execute`` round trip (about 1.5 s measured), so chat output arrives in chunks
@@ -15,14 +15,17 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -85,7 +88,9 @@ Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 class PairTransport:
     """One allowlisted remote action per call."""
 
-    def __init__(self, session: PairSession, marimo: str = "marimo", runner: Runner | None = None, timeout: float = 90.0):
+    def __init__(self, session: PairSession, marimo: str = "marimo", runner: Runner | None = None, timeout: float = 90.0,
+                 reload: Callable[[], PairSession] | None = None):
+        self.reload = reload   # re-read per call, so a new pairing takes effect without restarting the runtime
         self.session, self.marimo, self.runner, self.timeout = session, marimo, runner or subprocess.run, timeout
         self.source = AGENT_PATH.read_text()
         self.agent_sha256 = hashlib.sha256(self.source.encode()).hexdigest()
@@ -101,6 +106,11 @@ class PairTransport:
         if len(body) > 120_000:
             raise BridgeError("bridge request too large")
         script = f"{self.source}\n\nimport json as _json\nmain({action!r}, _json.loads({body!r}))\n"
+        if self.reload:
+            self.session = self.reload()
+        command = [self.marimo]
+        if self.marimo == "marimo" and not shutil.which("marimo") and find_spec("marimo"):
+            command = [sys.executable, "-m", "marimo"]   # pip --user installs may leave the script off PATH
         with self._slots:
             with tempfile.TemporaryDirectory(prefix="atalla-bridge-") as tmp:
                 os.chmod(tmp, 0o700)
@@ -108,7 +118,7 @@ class PairTransport:
                 path.write_text(script)
                 started = time.monotonic()
                 try:
-                    done = self.runner([self.marimo, "pair", "execute", "--url", self.session.url, "--token-file", self.session.token_file,
+                    done = self.runner([*command, "pair", "execute", "--url", self.session.url, "--token-file", self.session.token_file,
                                         "--notebook", self.session.notebook, "--file", str(path)],
                                        capture_output=True, text=True, timeout=timeout or self.timeout, shell=False)
                 except subprocess.TimeoutExpired:
@@ -123,6 +133,11 @@ class PairTransport:
         text = done.stdout or ""
         start = text.find("{")
         if done.returncode != 0 or start < 0:
+            said = (done.stderr or "") + text
+            if re.search(r"\b(410|404)\b|no longer|not found", said, re.I):
+                raise BridgeError("the paired sandbox has ended: copy a new Pair command from molab and save the new URL, notebook id and token")
+            if re.search(r"\b(401|403)\b|unauthorized|forbidden", said, re.I):
+                raise BridgeError("the Pair token was refused: copy a new Pair command from molab and save the new token")
             raise BridgeError("the paired notebook refused or did not answer: " + scrub((done.stderr or "") + text))
         try:
             outer = json.loads(text[start:])
@@ -173,7 +188,7 @@ class MolabBridge:
             hello = self._call("hello", self.config.agent_params())
             chat = self._call("chat_status")
             answer = {"online": True, "protocol": hello["protocol"], "device": hello["gpu"], "versions": hello["versions"], "python": hello["python"],
-                      "cpus_visible": hello["cpus_visible"], "chat": chat, "agent_sha256": hello.get("agent_sha256"),
+                      "cpus_visible": hello["cpus_visible"], "chat": chat, "setup": hello.get("setup"), "agent_sha256": hello.get("agent_sha256"),
                       "transport": {"kind": "marimo-pair", "streaming": "polled", "round_trip_s": self.transport.last_round_trip_s},
                       "last_heartbeat": self.last_ok, "error": None}
         except EngineUnavailableError as error:
@@ -182,6 +197,16 @@ class MolabBridge:
         with self._lock:
             self._hello = (self._clock(), answer)
         return {**answer, "cached": False}
+
+    # -- GPU environment ---
+    def provision(self, action: str = "status") -> dict:
+        if action not in ("status", "start", "cancel"):
+            raise SecurityError("provision action must be status, start or cancel")
+        answer = self._call(f"provision_{action}", self.config.agent_params())
+        if action != "status":
+            with self._lock:
+                self._hello = None
+        return answer
 
     # -- analytics jobs ------------------------------------------------------------------------------------------------------------------
     def start_job(self, rows: int, seed: int) -> dict:
