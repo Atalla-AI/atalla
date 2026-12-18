@@ -119,3 +119,20 @@ def test_doctor_names_the_missing_link(tmp_path):
 
     found = {item["check"]: item for item in diagnose(1, tmp_path / "absent")}
     assert not found["runtime"]["ok"] and not found["pairing"]["ok"]
+
+
+def test_the_cucim_addon_is_optional_pinned_and_added_to_a_ready_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "CUCIM", str(tmp_path / "cucim"))
+    monkeypatch.setattr(S, "MIN_FREE_GIB", 0)
+    ready, root = overlay_with(tmp_path / "good", S.lock_sha256()), tmp_path / "root"
+    assert S.CUCIM_LOCK.read_text().count("--hash=sha256:") == 1
+    assert S.status(ready, root) | {"state": "READY", "extras": []} == S.status(ready, root)
+    assert S.start(ready, root, command=[sys.executable, "-c", "pass"])["started"] is True   # only the add-on; main stays READY
+    assert not (root / "state.json").exists()
+    (tmp_path / "cucim").mkdir()
+    (tmp_path / "cucim" / S.MARKER).write_text("0" * 64)
+    assert S.status(ready, root)["extras"] == []                                             # wrong marker: not used
+    (tmp_path / "cucim" / S.MARKER).write_text(S.hashlib.sha256(S.CUCIM_LOCK.read_bytes()).hexdigest())
+    assert S.status(ready, root)["extras"] == [str(tmp_path / "cucim")]
+    time.sleep(1)
+    assert S.start(ready, root, command=["false"])["started"] is False

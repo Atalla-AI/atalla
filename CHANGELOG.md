@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0a18
+
+- molab: the installer adds cuCIM 26.12.0 in its own hash-pinned folder after the RAPIDS overlay is verified, and analytics jobs use it. On an
+  existing READY environment, "prepare" installs only the add-on. raft-dask remains BLOCKED on a single GPU.
+
 ## 0.1.0a17
 
 - molab cloud mode (`atalla.runtime.cloud_worker`): a worker on the notebook host serves the deployed Studio through a Firebase Realtime Database
