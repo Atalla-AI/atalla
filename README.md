@@ -1,29 +1,22 @@
 # Atalla
 
-**From raw data to AI-ready datasets.** A local-first Python SDK that profiles,
-cleans, deduplicates, redacts and prepares datasets, and records what it did.
+**From raw data to AI-ready datasets.** A Python SDK that profiles, cleans, deduplicates, redacts and prepares datasets,
+and records what it did. On an NVIDIA RTX PRO 6000 Blackwell (SM 12.0) in marimo molab it also runs RAPIDS analytics and vLLM inference.
 
-Status: **alpha** (`0.1.0a2`), CPU engines. Distributed through GitHub releases only (never PyPI).
-cuDF and Sirius adapters are experimental and untested on a GPU.
+Status: **alpha** (`0.1.0a18`). Released as GitHub pre-releases; **not yet on PyPI**.
+GPU results are recorded per release at https://atalla-ai.github.io/; `raft-dask` is blocked on a single GPU.
 
-## Install from a GitHub release (no PyPI)
+## Install (Python 3.13, Linux)
 
-Releases are published only as assets of this repository (`gh release download` or the Releases page):
+    python3.13 -m pip install https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.18/atalla_ai-0.1.0a18-py3-none-any.whl
+    python3.13 -m atalla --version
 
-    sha256sum -c SHA256SUMS                      # verify the download
-    python3.13 -m pip install --target ./deps atalla_ai-*-py3-none-any.whl
-    PYTHONPATH=$PWD/deps python3.13 -m atalla --version
+The wheel is pure Python and does not install GPU libraries. For development, `scripts/dev.sh install` and `scripts/dev.sh -m atalla doctor`.
 
-Requires Python 3.13 (`>=3.13,<3.14`). The wheel is pure Python. There is no `gpu` extra: install and
-verify GPU libraries yourself (`atalla capabilities --smoke-test`); none is validated by this project yet.
+## Atalla Studio
 
-## Install (Python 3.13)
-
-    git clone https://github.com/Atalla-AI/atalla && cd atalla
-    python3.13 -m pip install --target ./.deps .
-    export PYTHONPATH=$PWD/.deps
-
-or, for development, `scripts/dev.sh install` and `scripts/dev.sh -m atalla doctor`.
+Studio (https://atalla-ai-studio.web.app) can drive a molab GPU with a browser alone (molab cloud mode), or connect to a runtime
+you run yourself with `atalla runtime serve`. See https://atalla-ai.github.io/user-guide/studio-runtime.html.
 
 ## Python
 
