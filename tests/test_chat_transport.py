@@ -133,6 +133,7 @@ def test_second_generation_is_refused_while_one_runs_and_disconnect_cancels_the_
                     % (port, guard.token.encode(), len(payload), payload))
         assert b"200" in raw.recv(4096).split(b"\r\n")[0] and engine.first.wait(5)
         assert call(port, guard.token, "POST", "/api/chat/stream", chat_body("req-00000010"))[0] == 429      # backpressure: one at a time
+        assert call(port, guard.token, "POST", "/api/chat/stream", chat_body("req-00000010"))[0] == 429      # refused as busy, not as a reused id
         raw.close()                                                                                          # the browser tab goes away
         deadline = time.time() + 10
         while time.time() < deadline and "req-00000009" not in engine.cancelled_ids:
