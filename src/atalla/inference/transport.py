@@ -105,8 +105,11 @@ class ChatService:
         note = ChatMessage(role="system", content=text[:32_000])
         return request.model_copy(update={"messages": [note, *request.messages]})
 
-    def acquire(self) -> None:
+    def acquire(self, request_id: str | None = None) -> None:
+        """Take the one generation slot. A refused request never ran, so its id is released and the caller may retry it."""
         if not self._slot.acquire(blocking=False):
+            with self._lock:
+                self._seen.pop(request_id, None)
             raise ChatError(429, "another generation is running")
 
     def stream(self, request: ChatRequest) -> Iterator[bytes]:

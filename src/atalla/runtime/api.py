@@ -425,7 +425,7 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
             service = runtime._chat()
             try:
                 request = service.validate(body)
-                service.acquire()
+                service.acquire(request.request_id)
             except ChatError as error:
                 return self._error(error.status, str(error))
             self.send_response(HTTPStatus.OK)
