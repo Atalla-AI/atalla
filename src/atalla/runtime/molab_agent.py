@@ -198,6 +198,7 @@ def job_start(params):
     if setup["state"] != "READY":
         return {"accepted": False, "reason": "GPU_ENVIRONMENT_NOT_READY", "message": f"the RAPIDS environment is {setup['state']}; prepare it first"}
     config["overlay"] = setup["overlay"]
+    config["extra_overlays"] = config["extra_overlays"] or setup.get("extras", [])
     job_id = uuid.uuid4().hex[:16]
     job = f"{ROOT}/jobs/{job_id}"
     os.makedirs(job)

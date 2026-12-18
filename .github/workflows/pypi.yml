@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Released tag, e.g. v0.1.0-alpha.17"
+        description: "Released tag, e.g. v0.1.0-alpha.18"
         required: true
         type: string
       project:
