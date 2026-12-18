@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0a17
+
+- molab cloud mode (`atalla.runtime.cloud_worker`): a worker on the notebook host serves the deployed Studio through a Firebase Realtime Database
+  relay with end-to-end encryption. No runtime, port or process is needed on the user's computer. The `atalla runtime serve` path is unchanged.
+- The `atalla` install name is part of the release commit again (it was missing at `v0.1.0-alpha.16`), and `pypi.yml` checks the versions first.
+- New extra `worker` (`cryptography`).
+
 ## 0.1.0a16
 
 Fixed

@@ -189,14 +189,15 @@ class MolabBridge:
             chat = self._call("chat_status")
             answer = {"online": True, "protocol": hello["protocol"], "device": hello["gpu"], "versions": hello["versions"], "python": hello["python"],
                       "cpus_visible": hello["cpus_visible"], "chat": chat, "setup": hello.get("setup"), "agent_sha256": hello.get("agent_sha256"),
-                      "transport": {"kind": "marimo-pair", "streaming": "polled", "round_trip_s": self.transport.last_round_trip_s},
-                      "last_heartbeat": self.last_ok, "error": None}
+                      "transport": self._transport_info(), "last_heartbeat": self.last_ok, "error": None}
         except EngineUnavailableError as error:
-            answer = {"online": False, "error": str(error)[:300], "last_heartbeat": self.last_ok,
-                      "transport": {"kind": "marimo-pair", "streaming": "polled", "round_trip_s": self.transport.last_round_trip_s}}
+            answer = {"online": False, "error": str(error)[:300], "last_heartbeat": self.last_ok, "transport": self._transport_info()}
         with self._lock:
             self._hello = (self._clock(), answer)
         return {**answer, "cached": False}
+
+    def _transport_info(self) -> dict:
+        return {"kind": getattr(self.transport, "kind", "marimo-pair"), "streaming": "polled", "round_trip_s": self.transport.last_round_trip_s}
 
     # -- GPU environment ---
     def provision(self, action: str = "status") -> dict:
@@ -276,7 +277,7 @@ class PairChatEngine:
         detail = self.error or remote.get("error") or ""
         if state == "READY" and remote.get("revision") and remote["revision"] != models.pinned_revision(self.model_id):
             state, detail = "ERROR", "the loaded revision differs from the pinned one"
-        return RuntimeHealth(state=state, provenance=self.PROVENANCE, backend="vllm on molab GPU (marimo pair, polled)",
+        return RuntimeHealth(state=state, provenance=self.PROVENANCE, backend=f"vllm on molab GPU ({getattr(getattr(self.bridge, 'transport', None), 'kind', 'marimo pair')}, polled)",
                              detail=detail or f"{remote.get('model_id') or self.model_id} {str(remote.get('revision') or '')[:8]} {remote.get('dtype') or ''}".strip())
 
     def was_cancelled(self, request_id: str) -> bool:

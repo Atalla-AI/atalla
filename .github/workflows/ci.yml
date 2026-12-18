@@ -55,7 +55,7 @@ jobs:
       - run: python -m build --outdir dist
       - run: |
           echo '{"checks": {"rehearsal": "ci"}}' > validation.json
-          python scripts/make_release_assets.py --dist dist --tag v0.1.0-alpha.16 --commit "$(git rev-parse HEAD)" --run-id 1 --validation validation.json
+          python scripts/make_release_assets.py --dist dist --tag v0.1.0-alpha.17 --commit "$(git rev-parse HEAD)" --run-id 1 --validation validation.json
       - run: python scripts/verify_release_install.py --descriptor dist/release-descriptor.json --mode "$MODE" --local-dir dist
   dependency-review:
     if: github.event_name == 'pull_request'

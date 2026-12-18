@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atalla-ai"
-version = "0.1.0a16"
+version = "0.1.0a17"
 description = "AI data engineering: profile, clean, deduplicate, redact and prepare datasets"
 readme = "README.md"
 license = "Apache-2.0"
@@ -32,6 +32,8 @@ dependencies = [
 ai = ["tokenizers>=0.22", "tiktoken>=0.9"]
 cloud = ["huggingface_hub>=2.2,<3"]
 mcp = ["mcp>=2.3,<3"]
+# molab cloud mode: the notebook-host worker seals its messages with AES-GCM (molab already ships cryptography).
+worker = ["cryptography>=42"]
 marimo = ["marimo>=0.26,<0.27"]
 # GPU extras name only packages whose installation was checked, with pip's own resolver in a dry run, to leave molab's preinstalled
 # Python 3.13 environment (polars 2.0, pyarrow 26, numba 0.68, torch 2.11 pinning cuda-toolkit 13.0.2) untouched. They are NOT GPU

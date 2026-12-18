@@ -25,7 +25,7 @@ def dist(tmp_path_factory):
     return out
 
 
-def run(dist, *extra, tag="v0.1.0-alpha.16"):
+def run(dist, *extra, tag="v0.1.0-alpha.17"):
     (dist.parent / "validation.json").write_text(json.dumps({"checks": {"tests": "passed"}}))
     return subprocess.run([sys.executable, str(SCRIPT), "--dist", str(dist), "--tag", tag, "--commit", "c" * 40, "--run-id", "42",
                            "--validation", str(dist.parent / "validation.json"), *extra], capture_output=True, text=True,
@@ -39,7 +39,7 @@ def test_assets_are_consistent_and_not_circular(dist):
     descriptor = json.loads((dist / "release-descriptor.json").read_text())
     sums = dict(line.split("  ")[::-1] for line in (dist / "SHA256SUMS").read_text().splitlines())
     assert R.validate_descriptor(descriptor) == [] and descriptor["commit"] == "c" * 40
-    assert {a["filename"] for a in manifest["assets"]} == {descriptor["wheel"]["filename"], "atalla_ai-0.1.0a16.tar.gz", "release-validation.json", "compatibility-profiles.json"}
+    assert {a["filename"] for a in manifest["assets"]} == {descriptor["wheel"]["filename"], "atalla_ai-0.1.0a17.tar.gz", "release-validation.json", "compatibility-profiles.json"}
     assert "release-manifest.json" not in {a["filename"] for a in manifest["assets"]} and "SHA256SUMS" not in sums
     for name, digest in sums.items():
         assert hashlib.sha256((dist / name).read_bytes()).hexdigest() == digest
