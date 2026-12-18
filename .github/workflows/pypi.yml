@@ -1,0 +1,59 @@
+# Manual only. Publishes an ALREADY RELEASED GitHub pre-release to PyPI with trusted publishing (no stored token):
+# the wheel and sdist are the release's own bytes, checked against its SHA256SUMS. Each PyPI project needs a one-time
+# publisher entry (owner Atalla-AI, repository atalla, workflow pypi.yml, environment pypi).
+name: pypi
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Released tag, e.g. v0.1.0-alpha.16"
+        required: true
+        type: string
+      project:
+        description: "PyPI project to publish (atalla-ai first, then atalla)"
+        required: true
+        type: choice
+        options: [atalla-ai, atalla]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag }}
+      PROJECT: ${{ inputs.project }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - name: Collect the files
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$ ]] || { echo "bad tag"; exit 1; }
+          mkdir upload
+          if [[ "$PROJECT" == atalla-ai ]]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release
+            (cd release && sha256sum -c SHA256SUMS)
+            cp release/*.whl release/*.tar.gz upload/
+          else
+            python -m pip install build
+            python -m build --outdir upload packaging/atalla
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: {name: upload, path: upload/, retention-days: 3, if-no-files-found: error}
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: upload, path: upload}
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with: {packages-dir: upload}

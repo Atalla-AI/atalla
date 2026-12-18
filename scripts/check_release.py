@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN_IN_WORKFLOWS = ["pypa/gh-action-pypi-publish", "twine ", "npm publish", "--clobber", "gh release delete", "gh release upload",
                           "pip upload", "testpypi", "test.pypi", "upload.pypi", "huggingface-cli upload",
                           "pull_request_target", "git tag", "git push"]
+PYPI_WORKFLOW, PYPI_ACTION = "pypi.yml", "pypa/gh-action-pypi-publish"   # the one workflow that may publish to PyPI
 COPYLEFT = re.compile(r"\b(A?GPL|SSPL|Commons Clause|Proprietary)\b", re.I)
 
 
@@ -52,12 +53,14 @@ def check_workflows(problems):
     for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
         text = path.read_text()
         for bad in FORBIDDEN_IN_WORKFLOWS:
-            if bad in text:
+            if bad in text and not (bad == PYPI_ACTION and path.name == PYPI_WORKFLOW):
                 problems.append(f"{path.name}: contains forbidden '{bad}'")
         if re.search(r"uses:\s*\S+@(?![0-9a-f]{40}\b)", text):
             problems.append(f"{path.name}: an action is not pinned to a commit SHA")
-        if "id-token" in text and path.name != "release.yml":
-            problems.append(f"{path.name}: id-token is only allowed in release.yml (build attestation job)")
+        if "id-token" in text and path.name not in ("release.yml", PYPI_WORKFLOW):
+            problems.append(f"{path.name}: id-token is only allowed in release.yml (build attestation job) and pypi.yml")
+        if path.name == PYPI_WORKFLOW and ("push:" in text or "pull_request" in text or "schedule:" in text or "password:" in text):
+            problems.append(f"{path.name}: PyPI publishing must be manual and use trusted publishing, never a stored token")
         if "permissions:" not in text:
             problems.append(f"{path.name}: no explicit permissions")
     release = ROOT / ".github" / "workflows" / "release.yml"
