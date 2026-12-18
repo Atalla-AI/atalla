@@ -1,4 +1,4 @@
-"""Local stdio MCP server exposing a fixed set of Atalla operations.
+"""Stdio MCP server exposing a fixed set of Atalla operations.
 
 All paths are confined to one workspace. There is no shell, Python evaluation or
 arbitrary file access.

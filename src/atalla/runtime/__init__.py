@@ -1,1 +1,1 @@
-"""Loopback-only local API."""
+"""Loopback-only runtime API."""

@@ -211,7 +211,7 @@ def create_engine(config: InferenceConfig | None = None, mock: bool = False, bac
 
 
 def create_chat_engine(kind: str | None, model_id: str | None = None, load: bool = True) -> Engine | None:
-    """Engine for the local runtime's chat transport. ``None``/"none" -> no engine (chat is OFFLINE); "mock" -> the MOCKED engine (fixed text, labelled MOCKED);
+    """Engine for the runtime's chat transport. ``None``/"none" -> no engine (chat is OFFLINE); "mock" -> the MOCKED engine (fixed text, labelled MOCKED);
     "vllm" -> the real :class:`VllmEngine` on the pinned, allow-listed model, loaded here so a refusal is reported at start and never mid-conversation.
     A refusal raises ``EngineUnavailableError`` (the caller decides to continue OFFLINE); it never falls back to the mock engine."""
     if kind in (None, "none"):

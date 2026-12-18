@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0a16
+
+Fixed
+- The runtime no longer raises a second error when the browser disconnects while a response is written.
+- A new Pair session is picked up without restarting the runtime; ended sandboxes and refused tokens are reported as such.
+- A GPU job is refused until the RAPIDS environment is READY, instead of failing inside the worker.
+
+Added
+- `atalla.runtime.molab_setup`: the single installer and readiness check for the hash-pinned RAPIDS overlay, used by notebook 25, the
+  runtime (`/api/gpu/provision`) and Studio.
+- `atalla runtime doctor`, a one-click Studio connect link and `atalla runtime serve --open`.
+
+Changed
+- The word "local" is gone from product text and identifiers: `atalla.runtime.local_api` is now `atalla.runtime.api`, the health mode is
+  `runtime`, the chat workspace id is `default` and new projects are owned by `workspace`.
+
 ## 0.1.0a15 (unreleased)
 
 - Security (atalla#10): the dependency dry run no longer runs a build backend for a transitive direct-URL source dependency; it refuses and reports it. Affects a14 and earlier.

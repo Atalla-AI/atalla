@@ -1,1 +1,1 @@
-"""Optional remote storage. Local disk is the default data plane."""
+"""Optional remote storage. The workspace disk is the default data plane."""

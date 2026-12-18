@@ -1,4 +1,4 @@
-"""The REMOTE half of the molab bridge. The local runtime sends this file's source, unchanged, through the official ``marimo pair execute`` and
+"""The REMOTE half of the molab bridge. The runtime sends this file's source, unchanged, through the official ``marimo pair execute`` and
 appends one call: ``main(action, params)``. It is the only code that ever runs on the notebook host on behalf of Studio.
 
 Rules (each is tested):
@@ -31,7 +31,8 @@ REVISION = re.compile(r"^[0-9a-f]{40}$")
 MAX_JSON = 200_000
 MAX_POLL_BYTES = 60_000
 CLEAN_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "HF_HOME", "HF_HUB_CACHE", "XDG_CACHE_HOME", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
-ACTIONS = ("hello", "job_start", "job_status", "job_cancel", "chat_load", "chat_status", "chat_send", "chat_poll", "chat_cancel", "chat_unload")
+ACTIONS = ("hello", "job_start", "job_status", "job_cancel", "chat_load", "chat_status", "chat_send", "chat_poll", "chat_cancel", "chat_unload",
+           "provision_status", "provision_start", "provision_cancel")
 
 
 class Refused(Exception):
@@ -108,11 +109,50 @@ def _versions() -> dict:
     return found
 
 
+def _setup(config):
+    """The SDK's installer module on this host, or None when the released SDK is absent or older than the installer."""
+    if config["sdk_src"] and config["sdk_src"] not in sys.path:
+        sys.path.insert(0, config["sdk_src"])
+    try:
+        from atalla.runtime import molab_setup
+    except ImportError:
+        return None
+    return molab_setup
+
+
+def _setup_status(params):
+    config = _config(params)
+    module = _setup(config)
+    if module is None:
+        return {"state": "SDK_MISSING", "detail": "install the released atalla-ai wheel (0.1.0a16 or later) in the notebook first"}
+    return module.status(config["overlay"])
+
+
+def provision_status(params):
+    return _setup_status(params)
+
+
+def provision_start(params):
+    config = _config(params)
+    module = _setup(config)
+    if module is None:
+        return {"started": False, **_setup_status(params)}
+    if _running_job() or _chat_alive()[1]:
+        return {"started": False, "state": "BUSY", "detail": "a GPU job or the model is running"}
+    return module.start(config["overlay"])
+
+
+def provision_cancel(params):
+    module = _setup(_config(params))
+    return module.cancel() if module else {"cancelled": False}
+
+
 # -- actions --------------------------------------------------------------------------------------------------------------------------------
 def hello(params):
     chat = _read(f"{ROOT}/chat/status.json", {})
     return {"protocol": PROTOCOL, "python": sys.version.split()[0], "cpus_visible": len(os.sched_getaffinity(0)), "gpu": _smi(),
-            "versions": _versions(), "agent_sha256": params.get("agent_sha256"), "chat_worker_alive": _alive(chat.get("pid")) if chat else False}
+            "versions": _versions(), "agent_sha256": params.get("agent_sha256"), "chat_worker_alive": _alive(chat.get("pid")) if chat else False,
+            "setup": _setup_status(params)}
 
 
 ANALYTICS_RUNNER = r'''
@@ -154,6 +194,10 @@ def job_start(params):
     if _running_job():
         return {"accepted": False, "reason": "BUSY", "message": "an analytics job is already running"}
     config = _config(params)
+    setup = _setup_status(params)
+    if setup["state"] != "READY":
+        return {"accepted": False, "reason": "GPU_ENVIRONMENT_NOT_READY", "message": f"the RAPIDS environment is {setup['state']}; prepare it first"}
+    config["overlay"] = setup["overlay"]
     job_id = uuid.uuid4().hex[:16]
     job = f"{ROOT}/jobs/{job_id}"
     os.makedirs(job)

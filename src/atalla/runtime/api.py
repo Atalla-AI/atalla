@@ -1,4 +1,4 @@
-"""The local Atalla runtime: a loopback HTTP API plus the static Studio build.
+"""The Atalla runtime: a loopback HTTP API plus the static Studio build.
 
 Only the routes below exist. There is no shell or Python evaluation endpoint.
 """
@@ -59,7 +59,7 @@ class Runtime:
         if self.chat is None:
             from ..inference.transport import ChatService
 
-            self.chat = ChatService(None, "local")
+            self.chat = ChatService(None, "default")
         return self.chat
 
     def dataset_context(self, dataset_ids: list[str]) -> str:
@@ -94,7 +94,7 @@ class Runtime:
     def get_health(self, query):
         from .. import __version__
 
-        return {"status": "ok", "version": __version__, "mode": "local", "protocol": self.PROTOCOL, "gpu_bridge": self.bridge is not None}
+        return {"status": "ok", "version": __version__, "mode": "runtime", "protocol": self.PROTOCOL, "gpu_bridge": self.bridge is not None}
 
     # remote GPU (only when started with --molab-pair); every route is allowlisted and validated -----------------------------------
     def _need_bridge(self):
@@ -106,6 +106,14 @@ class Runtime:
         if self.bridge is None:
             return {"configured": False, "online": False}
         return {"configured": True, **self.bridge.status(force=query.get("refresh") == "1")}
+
+    def get_gpu_provision(self, query):
+        return self._need_bridge().provision("status")
+
+    def post_gpu_provision(self, body):
+        if set(body) - {"action"} or body.get("action") not in ("start", "cancel"):
+            raise ChatHttpError(HTTPStatus.BAD_REQUEST, "send {action: 'start' | 'cancel'}")
+        return self._need_bridge().provision(body["action"])
 
     def post_gpu_jobs(self, body):
         if set(body) - {"kind", "rows", "seed"} or body.get("kind") != "analytics":
@@ -328,6 +336,12 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
             pass
 
         def _send(self, status, body: bytes, content_type: str, extra=()):
+            try:
+                self._write_response(status, body, content_type, extra)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True   # the client left; there is nobody to send an error to
+
+        def _write_response(self, status, body: bytes, content_type: str, extra):
             self.send_response(status)
             origin = self.headers.get("Origin")
             if origin and origin in guard.origins:
@@ -502,7 +516,7 @@ def create_server(workspace_root, port: int = 8765, static: str | None = None,
     if chat_engine is not None:
         from ..inference.transport import ChatService
 
-        chat = ChatService(chat_engine, "local")
+        chat = ChatService(chat_engine, "default")
     runtime = Runtime(Workspace(workspace_root), chat, bridge, chat_engine)
     runtime.guard = guard
     if chat is not None:
