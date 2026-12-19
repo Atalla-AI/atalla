@@ -2,6 +2,8 @@
 
 On `main`, not in any released version yet:
 
+- `python -m atalla.session.mcp`: a Model Context Protocol server with seven typed tools over a running session (no load, code, release,
+  unload or shutdown). `atalla.session.reference.search` looks up the installed session API (lexical, not an embedding index).
 - `assistant.propose_cell`: the prompt now shows four short examples. Measured with the resident Qwen3.5-4B (research/atalla_code): correct
   cells 25/100 to 85/100 on templated requests and 4/24 to 13/24 on hand-written ones; the latter two sets were used to choose the prompt.
 - research/atalla_code: execution-verified tasks, reward harness and a small LoRA/GRPO run. No model is shipped.
