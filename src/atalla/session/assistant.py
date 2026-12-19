@@ -198,6 +198,33 @@ session.data.deduplicate(object_id, subset=["col"]) -> .id     session.data.join
 session.data.profile(object_id) -> dict    session.data.search(index_id, query="text", top_k=3) -> dict    session.objects() -> list
 A derived result's .id can be passed to the next call."""
 
+# Added to the cell-writing prompt only. Measured in research/atalla_code before and after.
+CELL_HELP = """Use only the steps the request needs. aggregate has no filter, join or dedupe argument. Always print the final .rows.
+Examples (made-up data; use the ids and columns listed under Objects):
+Request: Average amount for each city, lowest first.
+```python
+r = session.data.aggregate("d9-1", group_by=["city"], metrics={"amount": "mean"}, descending=False)
+print(r.rows)
+```
+Request: What is the total amount?
+```python
+r = session.data.aggregate("d9-1", metrics={"amount": "sum"})
+print(r.rows)
+```
+Request: How many orders per item, counting only amounts above 20?
+```python
+f = session.data.filter("d9-1", column="amount", op=">", value=20)
+r = session.data.aggregate(f.id, group_by=["item"], metrics={"order_id": "count"})
+print(r.rows)
+```
+Request: Total amount per country, ignoring exact duplicate rows. City countries are in d9-2.
+```python
+u = session.data.deduplicate("d9-1")
+j = session.data.join(u.id, "d9-2", on="city")
+r = session.data.aggregate(j.id, group_by=["country"], metrics={"amount": "sum"})
+print(r.rows)
+```"""
+
 
 def propose(supervisor, question: str, selected: list[str], request_id: str) -> dict:
     """A model-written cell, checked against the installed API (up to three attempts). It is returned for review, never run here."""
@@ -205,7 +232,7 @@ def propose(supervisor, question: str, selected: list[str], request_id: str) -> 
 
     objects = _objects(supervisor, selected)
     api = api_surface(None)
-    messages = [{"role": "system", "content": f"Write one short Python cell for the request. Reply with a single ```python block.\n{API_HELP}\n"
+    messages = [{"role": "system", "content": f"Write one short Python cell for the request. Reply with a single ```python block.\n{API_HELP}\n{CELL_HELP}\n"
                                               f"Objects: {json.dumps(objects)}"},
                 {"role": "user", "content": question[:2000]}]
     attempts = []
