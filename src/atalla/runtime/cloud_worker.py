@@ -7,7 +7,9 @@ Security model:
   * the signed-in Studio user creates a session ``relay/<uid>/<sid>`` with an expiry and shows a one-time connect code;
   * the code carries a random 256-bit key that is NEVER written to the database; every request and answer is AES-256-GCM sealed with it, bound to
     the user, session, direction, request id and sequence number, so the database operator can neither read nor forge them;
-  * only the signed-in owner may create requests (database rules); the worker holds no Firebase, Google, Pair or Hugging Face credential;
+  * only the signed-in owner may create requests (database rules). The worker signs in to Firebase anonymously and may use a session only after
+    presenting a proof derived from the connect key, which the database rules compare with a value only the owner can read: knowing the session
+    path gives no read, write or delete. The worker holds no owner, Google, Pair or Hugging Face credential;
   * only the runtime's own typed routes are served; there is no shell, code or path operation;
   * deleting the session in Studio (or its expiry) stops the worker.
 
@@ -17,6 +19,8 @@ The connect code is a secret: paste it into the password field of the notebook, 
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -35,6 +39,7 @@ CODE_PREFIX = "atalla1."
 ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 SID = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
 ROUTE = re.compile(r"^([a-z0-9_-]+(?:/[a-z0-9_-]+){0,3})(\?[A-Za-z0-9_.=&%+-]{0,400})?$")
+API_KEY = re.compile(r"^[A-Za-z0-9_-]{6,80}$")
 DATABASE_HOSTS = (".firebaseio.com", ".firebasedatabase.app")
 MAX_REQUEST_AGE_S = 300
 MAX_RESPONSE = 4_000_000
@@ -53,6 +58,7 @@ class Connect:
     uid: str
     sid: str
     key: bytes
+    api_key: str = ""   # the web app's public API key, used only for the worker's anonymous sign-in
 
     def __repr__(self) -> str:   # never print the key
         return "Connect(<redacted>)"
@@ -83,11 +89,60 @@ def parse_code(code: str) -> Connect:
     try:
         data = json.loads(_unb64(code[len(CODE_PREFIX):]))
         uid, sid, key, database = str(data["u"]), str(data["s"]), _unb64(str(data["k"])), str(data["d"])
+        api_key = str(data["a"])
     except (ValueError, KeyError, TypeError):
         raise CloudError("the connect code is damaged; copy it again from Studio") from None
-    if not ID.match(uid) or not SID.match(sid) or len(key) != 32:
+    if not ID.match(uid) or not SID.match(sid) or len(key) != 32 or not API_KEY.match(api_key):
         raise CloudError("the connect code is damaged; copy it again from Studio")
-    return Connect(_database(database), uid, sid, key)
+    return Connect(_database(database), uid, sid, key, api_key)
+
+
+def claim_proof(connect: Connect) -> str:
+    """What the owner stored for the rules to compare: derived from the key, useless for reading or forging messages."""
+    digest = hmac.new(connect.key, f"{SCHEMA}|claim|{connect.uid}|{connect.sid}".encode(), hashlib.sha256).digest()
+    return _b64(digest)
+
+
+class Identity:
+    """The worker's anonymous Firebase account: an id token, refreshed before it expires. Nothing is written to disk."""
+
+    def __init__(self, api_key: str, clock=time.time):
+        self.api_key, self.clock, self._lock = api_key, clock, threading.Lock()
+        self.uid, self._token, self._refresh, self._expires = "", "", "", 0.0
+
+    def _post(self, host: str, path: str, body: str, content_type: str) -> dict:
+        emulator = os.environ.get("ATALLA_AUTH_EMULATOR") if os.environ.get("ATALLA_RELAY_EMULATOR") == "1" else None
+        if emulator:
+            connection, path = http.client.HTTPConnection(emulator, timeout=30), f"/{host}{path}"
+        else:
+            connection = http.client.HTTPSConnection(host, timeout=30)
+        try:
+            connection.request("POST", f"{path}?key={quote(self.api_key)}", body, {"Content-Type": content_type})
+            response = connection.getresponse()
+            data = json.loads(response.read() or b"{}")
+        except (OSError, ValueError, http.client.HTTPException):
+            raise CloudError("sign-in for the worker did not answer") from None
+        finally:
+            connection.close()
+        if response.status != 200:
+            raise CloudError(f"the worker could not sign in (HTTP {response.status}); the project must allow anonymous sign-in")
+        return data
+
+    def token(self) -> str:
+        with self._lock:
+            if self.clock() < self._expires - 300:
+                return self._token
+            if self._refresh:
+                data = self._post("securetoken.googleapis.com", "/v1/token", f"grant_type=refresh_token&refresh_token={quote(self._refresh)}",
+                                  "application/x-www-form-urlencoded")
+                self._token, self._refresh, self.uid = data["id_token"], data["refresh_token"], data["user_id"]
+                lifetime = data["expires_in"]
+            else:
+                data = self._post("identitytoolkit.googleapis.com", "/v1/accounts:signUp", '{"returnSecureToken":true}', "application/json")
+                self._token, self._refresh, self.uid = data["idToken"], data["refreshToken"], data["localId"]
+                lifetime = data["expiresIn"]
+            self._expires = self.clock() + float(lifetime)
+            return self._token
 
 
 class Seal:
@@ -123,9 +178,9 @@ class Seal:
 class Relay:
     """The few Realtime Database REST calls used, on one persistent connection per thread."""
 
-    def __init__(self, connect: Connect):
+    def __init__(self, connect: Connect, identity: Identity | None = None):
         parts = urlsplit(connect.database)
-        self._parts, self._local = parts, threading.local()
+        self._parts, self._local, self.identity = parts, threading.local(), identity
         # only the emulator (plain http) needs the namespace spelled out
         self._namespace = "" if parts.scheme == "https" else "?ns=" + os.environ.get("ATALLA_RELAY_NAMESPACE", "demo-atalla")
         self.base = f"/relay/{quote(connect.uid)}/{quote(connect.sid)}"
@@ -139,10 +194,13 @@ class Relay:
 
     def call(self, method: str, path: str, value=None):
         body = None if value is None else json.dumps(value, separators=(",", ":"))
+        query = self._namespace
+        if self.identity is not None:   # sent to the database host only, over TLS; this process logs no request line
+            query = f"{query}{'&' if query else '?'}auth={quote(self.identity.token())}"
         for attempt in (1, 2):
             connection = self._connection()
             try:
-                connection.request(method, f"{self.base}/{path}.json{self._namespace}", body, {"Content-Type": "application/json"})
+                connection.request(method, f"{self.base}/{path}.json{query}", body, {"Content-Type": "application/json"})
                 response = connection.getresponse()
                 data = response.read()
                 break
@@ -339,12 +397,25 @@ def serve(code: str, workspace: str = f"{ROOT}/workspace", stop: threading.Event
     from .molab_bridge import MolabBridge, PairChatEngine
 
     connect = parse_code(code)
+    identity = Identity(connect.api_key)
+    relay = Relay(connect, identity)
+    identity.token()
+    try:
+        relay.call("PUT", "worker", {"uid": identity.uid, "proof": claim_proof(connect)})
+    except PermissionError:
+        raise CloudError("this connect code no longer opens a session; create a new one in Studio") from None
     bridge = MolabBridge(DirectTransport())
     os.makedirs(workspace, exist_ok=True)
-    server, guard = create_server(workspace, port=0, chat_engine=PairChatEngine(bridge, "Qwen/Qwen3.5-4B"), bridge=bridge)
+    from ..session import DEFAULT_ROOT, GpuSession
+    from ..session.chat import SessionChatEngine
+
+    # a persistent session on this host owns the model: chat uses it. Without one, the worker behaves as before.
+    session = GpuSession(os.environ.get("ATALLA_SESSION_ROOT", DEFAULT_ROOT))
+    engine = SessionChatEngine(session) if session.alive() else PairChatEngine(bridge, "Qwen/Qwen3.5-4B")
+    server, guard = create_server(workspace, port=0, chat_engine=engine, bridge=bridge, session=session)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        worker = Worker(Relay(connect), Seal(connect), server.server_address[1], guard.token)
+        worker = Worker(relay, Seal(connect), server.server_address[1], guard.token)
         return worker.run({"schema": SCHEMA, "sdk": __version__}, state=state, stop=stop)
     finally:
         server.shutdown()
@@ -425,7 +496,7 @@ def main() -> None:
     _write_state(state=outcome)
 
 
-__all__ = ["Connect", "CloudError", "DirectTransport", "Relay", "Seal", "Worker", "allowed", "parse_code", "serve", "start", "status", "stop"]
+__all__ = ["Connect", "CloudError", "DirectTransport", "Identity", "Relay", "Seal", "Worker", "allowed", "claim_proof", "parse_code", "serve", "start", "status", "stop"]
 
 if __name__ == "__main__":
     main()

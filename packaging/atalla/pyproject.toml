@@ -5,15 +5,15 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atalla"
-version = "0.1.0a18"
+version = "0.1.0a19"
 description = "Install name for the Atalla SDK (atalla-ai)"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["atalla-ai==0.1.0a18"]
+dependencies = ["atalla-ai==0.1.0a19"]
 
 [project.optional-dependencies]
-marimo = ["atalla-ai[marimo]==0.1.0a18"]
+marimo = ["atalla-ai[marimo]==0.1.0a19"]
 
 [project.urls]
 Repository = "https://github.com/Atalla-AI/atalla"

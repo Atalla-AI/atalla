@@ -109,10 +109,10 @@ jobs:
       - name: Notes
         run: |
           cat > notes.md <<'NOTES'
-          **Alpha pre-release of the CPU SDK. Distributed through GitHub only (no PyPI).** Python 3.13.
+          **Alpha pre-release of the Atalla SDK.** Python 3.13. Also published to PyPI as `atalla-ai` and `atalla`.
 
-          Validation scope: CPU tests, wheel and sdist build, install smoke on a clean CPU runner. **No GPU validation of any profile.** Full RAPIDS compatibility
-          with molab is blocked or unknown. No GPU dependency is installed or required by this release. Not a stable release; it makes no compatibility percentage claim.
+          Validation scope of this workflow: CPU tests, wheel and sdist build, install smoke on a clean CPU runner. GPU qualification is recorded
+          separately per release (https://atalla-ai.github.io/). No GPU dependency is installed by this release. Not a stable release.
 
           Verify before use: `sha256sum -c SHA256SUMS`; `gh attestation verify <wheel> --repo Atalla-AI/atalla` (the build attestation is a separate check from the hashes).
           `release-manifest.json` binds the tag and commit to the exact asset hashes; `release-descriptor.json` holds the values consumers pin.

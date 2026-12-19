@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.0a19
+
+Added
+- `atalla.session`: a persistent GPU workspace on a molab notebook host. A supervisor keeps a RAPIDS data worker and a vLLM model worker alive
+  between requests, so datasets, cuML models, cuVS indexes and the loaded model survive cell reruns and Studio reconnects. Typed operations,
+  owner-only Unix socket, memory admission (model share, data share, headroom), stale-handle errors, checkpoint and restore. `atalla session
+  start|status|checkpoint|stop`.
+- A grounded assistant: the model sees object metadata, chooses typed operations that are validated against the real schema, and answers from
+  the measured results; numbers not found in any result are flagged. Notebook cells are rendered from validated calls, or written by the model
+  and checked against the installed SDK before the user may run them. The check is a guard against mistakes, not a sandbox.
+- Studio routes `workspace/*`; chat uses the session's already loaded model.
+
+Changed
+- **Breaking (cloud mode):** the relay worker now signs in to Firebase anonymously and claims the session with a proof derived from the connect
+  code. A session path alone no longer permits any read, write or delete. The connect code carries the web app's public API key, so this SDK and
+  the matching Studio must be used together; a18 and earlier workers are refused by the new database rules.
+
+Fixed
+- A request refused because the model was busy no longer uses up its request id (the first message after Stop failed).
+- The PyPI description no longer says the package is not on PyPI.
+
+Known limits
+- One GPU, one owner, one generation at a time. GPU objects do not survive the sandbox, the worker process or a restart; restore from a checkpoint
+  gives new ids. `raft-dask` remains blocked on a single GPU.
+
 ## 0.1.0a18
 
 - molab: the installer adds cuCIM 26.12.0 in its own hash-pinned folder after the RAPIDS overlay is verified, and analytics jobs use it. On an

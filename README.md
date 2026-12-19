@@ -3,12 +3,12 @@
 **From raw data to AI-ready datasets.** A Python SDK that profiles, cleans, deduplicates, redacts and prepares datasets,
 and records what it did. On an NVIDIA RTX PRO 6000 Blackwell (SM 12.0) in marimo molab it also runs RAPIDS analytics and vLLM inference.
 
-Status: **alpha** (`0.1.0a18`). On [PyPI](https://pypi.org/project/atalla-ai/) and as GitHub pre-releases.
+Status: **alpha** (`0.1.0a19`). On [PyPI](https://pypi.org/project/atalla-ai/) and as GitHub pre-releases.
 GPU results are recorded per release at https://atalla-ai.github.io/; `raft-dask` is blocked on a single GPU.
 
 ## Install (Python 3.13, Linux)
 
-    python3.13 -m pip install atalla==0.1.0a18
+    python3.13 -m pip install atalla==0.1.0a19
     python3.13 -m atalla --version
 
 `atalla` is the short install name for `atalla-ai`. These are pre-releases: pin the version or pass `--pre`.
@@ -18,6 +18,25 @@ The wheel is pure Python and does not install GPU libraries. For development, `s
 
 Studio (https://atalla-ai-studio.web.app) can drive a molab GPU with a browser alone (molab cloud mode), or connect to a runtime
 you run yourself with `atalla runtime serve`. See https://atalla-ai.github.io/user-guide/studio-runtime.html.
+
+## Persistent GPU workspace (marimo molab, RTX PRO 6000)
+
+Datasets and the model stay on the GPU between requests. Needs the trusted RAPIDS environment (`atalla.runtime.molab_setup`) and the Atalla
+vLLM build.
+
+```python
+from atalla.session import GpuSession
+
+session = GpuSession.start(data_folders=["/marimo/data"])        # reconnects if one is already running
+sales = session.data.load("/marimo/data/sales.parquet")
+clean = session.data.deduplicate(sales)
+session.model.load()                                              # once
+answer = session.assistant.ask("Which region has the highest total revenue_cents?", datasets=[clean])
+print(answer.answer, answer.code)
+```
+
+Nothing is unloaded until you call `session.data.release`, `session.model.unload` or `session.shutdown`. Answers come from typed operations on
+your data; read any generated cell before you run it.
 
 ## Python
 
