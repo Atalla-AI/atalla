@@ -3,12 +3,12 @@
 **From raw data to AI-ready datasets.** A Python SDK that profiles, cleans, deduplicates, redacts and prepares datasets,
 and records what it did. On an NVIDIA RTX PRO 6000 Blackwell (SM 12.0) in marimo molab it also runs RAPIDS analytics and vLLM inference.
 
-Status: **alpha** (`0.1.0a19`). On [PyPI](https://pypi.org/project/atalla-ai/) and as GitHub pre-releases.
+Status: **alpha** (`0.1.0a20`). On [PyPI](https://pypi.org/project/atalla-ai/) and as GitHub pre-releases.
 GPU results are recorded per release at https://atalla-ai.github.io/; `raft-dask` is blocked on a single GPU.
 
 ## Install (Python 3.13, Linux)
 
-    python3.13 -m pip install atalla==0.1.0a19
+    python3.13 -m pip install atalla==0.1.0a20
     python3.13 -m atalla --version
 
 `atalla` is the short install name for `atalla-ai`. These are pre-releases: pin the version or pass `--pre`.

@@ -1,6 +1,16 @@
 # Changelog
 
-On `main`, not in any released version yet:
+## 0.1.0a20
+
+Fixed
+- Studio chat now tells the resident model about its session (model, GPU, libraries, objects with their lineage, recent job times), so it can
+  describe the RAPIDS and Atalla operations. Before, it knew nothing about the session.
+- The chat status names the served model first, so Studio no longer selects a different allowlisted model in its picker.
+- `assistant.ask` can answer questions about the model and the session ("which model is this?") instead of "no information".
+- `ask` no longer drops older objects after the newest twelve: the catalogue is bounded by size, and objects named in the question come first.
+- Replies are asked for in plain text (Studio shows Markdown literally), prefer the de-duplicated table for totals, and name their source.
+
+Added
 
 - `python -m atalla.session.mcp`: a Model Context Protocol server with seven typed tools over a running session (no load, code, release,
   unload or shutdown). `atalla.session.reference.search` looks up the installed session API (lexical, not an embedding index).

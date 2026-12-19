@@ -11,8 +11,15 @@ from collections.abc import Iterator
 
 from ..exceptions import EngineUnavailableError
 from ..inference.protocol import ChatDelta, ChatRequest, RuntimeHealth
+from .briefing import briefing
 from .client import GpuSession
 from .protocol import SessionError
+
+MAX_HISTORY_CHARS = 8000   # with the briefing and the reply this stays inside the 4096-token context
+CHAT_PROMPT = ("You are the assistant in Atalla Studio, a GPU data engineering workspace. Use the session facts below for anything about "
+               "this session and say when they do not cover it. You cannot run operations or see table rows from this chat; for figures "
+               "computed from the data, point to GPU workspace, Ask. Do not invent relationships between objects. "
+               "Answer in plain text without Markdown, in at most 200 words.\n\n")
 
 
 class SessionChatEngine:
@@ -29,8 +36,9 @@ class SessionChatEngine:
         model = status.get("model")
         if not model:
             return RuntimeHealth(state="OFFLINE", provenance="UNVERIFIED", detail="the session has no model loaded")
+        # Studio picks the served model from the start of this text
         return RuntimeHealth(state="READY", provenance=model.get("provenance", "UNVERIFIED"), backend="vllm",
-                             detail=f"persistent session {status['session_id']}")
+                             detail=f"{model.get('model_id') or self.model_id} in persistent session {status['session_id']}")
 
     def load(self) -> dict:
         try:
@@ -44,13 +52,32 @@ class SessionChatEngine:
         except SessionError as error:
             raise EngineUnavailableError(error.message) from None
 
+    def _messages(self, request: ChatRequest) -> list[dict]:
+        """One system message (session facts, then any dataset note) followed by the newest turns that fit."""
+        messages = [{"role": m.role, "content": m.content} for m in request.messages]
+        notes = [m["content"] for m in messages if m["role"] == "system"]
+        turns = [m for m in messages if m["role"] != "system"]
+        while len(turns) > 1 and sum(len(m["content"]) for m in turns) > MAX_HISTORY_CHARS:
+            turns.pop(0)
+        while len(turns) > 1 and turns[0]["role"] != "user":
+            turns.pop(0)
+        try:
+            status = self.session.status()
+            model_id = (status.get("model") or {}).get("model_id") or self.model_id
+            facts = CHAT_PROMPT + briefing(status, self.session._request("objects", {}, timeout=15), model_id)
+        except SessionError:
+            facts = None   # a busy data worker must not block the chat
+        system = "\n\n".join([*([facts] if facts else []), *notes])
+        return [*([{"role": "system", "content": system}] if system else []), *turns]
+
     def stream(self, request: ChatRequest) -> Iterator[ChatDelta]:
         items: queue.Queue = queue.Queue()
+        messages = self._messages(request)
 
         def run() -> None:
             try:
                 reply = self.session._request("generate", {
-                    "messages": [{"role": m.role, "content": m.content} for m in request.messages], "max_tokens": request.max_tokens,
+                    "messages": messages, "max_tokens": request.max_tokens,
                     "temperature": request.temperature, "request_id": request.request_id}, on_event=lambda e: items.put(e["text"]))
                 self._finished[request.request_id] = reply["finish_reason"]
                 items.put(None)
