@@ -206,3 +206,35 @@ def test_timestamp_text_columns_tell_the_model_how_to_group_by_day(session):
     (session.root / "t.csv").write_text("at,name\n2026-12-01T10:00:00+00:00,a\n2026-12-02T11:30:00+00:00,b\n")
     loaded = session.data.load(session.root / "t.csv")
     assert "at:day" in loaded.columns["at"] and loaded.columns["name"] in ("object", "str")
+
+
+def test_chat_and_ask_know_the_session_and_the_served_model(session, monkeypatch):
+    from atalla.inference.protocol import ChatRequest
+    from atalla.session.chat import SessionChatEngine
+
+    session.data.load(session.root / "sales.csv", name="sales_raw")
+    load_model(session, "reply")
+    engine = SessionChatEngine(session)
+    assert engine.health().detail.startswith("Qwen/Qwen3.5-4B ")
+    turns = [{"role": "system", "content": "dataset note"}, {"role": "user", "content": "x" * 7000}, {"role": "assistant", "content": "y" * 3000},
+             {"role": "user", "content": "which model are you?"}]
+    sent = engine._messages(ChatRequest(request_id="req-12345678", workspace_id="default", model_id="Qwen/Qwen3.5-4B", messages=turns))
+    assert [m["role"] for m in sent] == ["system", "user"]
+    assert "Qwen/Qwen3.5-4B" in sent[0]["content"] and "sales_raw (frame" in sent[0]["content"] and "dataset note" in sent[0]["content"]
+
+
+def test_the_briefing_names_what_each_object_was_made_from():
+    from atalla.session.briefing import briefing
+
+    objects = [{"id": "d1-1", "name": "left", "kind": "frame", "rows": 2, "lineage": [{"op": "load", "parents": []}]},
+               {"id": "d1-2", "name": "both", "kind": "frame", "rows": 2, "lineage": [{"op": "join", "parents": ["d1-1", "d1-9"]}]}]
+    assert "both (frame, 2 rows): join; last step used only left" in briefing({}, objects, "m")
+
+
+def test_a_large_catalogue_keeps_the_object_the_question_names():
+    from atalla.session.assistant import MAX_CATALOGUE, catalogue
+
+    objects = [{"id": f"d1-{n}", "name": f"table_{n}", "kind": "frame", "rows": 1, "columns": {"c": "int64"}, "info": {}} for n in range(60)]
+    newest = catalogue(objects, [])
+    assert len(newest) == MAX_CATALOGUE and newest[0]["name"] == "table_28"
+    assert catalogue(objects, [], "how many rows in table_1?")[0]["name"] == "table_1"

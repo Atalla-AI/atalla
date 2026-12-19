@@ -11,20 +11,34 @@ import re
 import uuid
 
 from . import codegen
+from .briefing import briefing
 from .data_ops import AGGREGATIONS, COMPARISONS
 from .protocol import SessionError
 
 TOOLS = ("aggregate", "profile", "filter", "deduplicate", "search", "sample", "predict")
 MAX_CALLS = 3
 MAX_RESULT_CHARS = 6000
+MAX_CATALOGUE_CHARS = 6000
+MAX_CATALOGUE = 32
 NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
 
-def catalogue(objects: list[dict], selected: list[str]) -> list[dict]:
-    """Metadata only, newest first; `selected` narrows it to those objects plus every index and classifier."""
+def catalogue(objects: list[dict], selected: list[str], question: str = "") -> list[dict]:
+    """Metadata only; `selected` narrows it to those objects plus every index and classifier.
+
+    When the catalogue is too big for the context, objects named in the question come first, then the newest.
+    """
     chosen = [o for o in objects if not selected or o["id"] in selected or o["kind"] != "frame"]
-    return [{"id": o["id"], "name": o["name"], "kind": o["kind"], "rows": o["rows"], "columns": o["columns"],
-             **({"about": o["info"]} if o["info"] else {})} for o in chosen[-12:]]
+    entries = [{"id": o["id"], "name": o["name"], "kind": o["kind"], "rows": o["rows"], "columns": o["columns"],
+                **({"about": o["info"]} if o["info"] else {})} for o in chosen]
+    named = {i for i, e in enumerate(entries) if re.search(rf"(?<![\w]){re.escape(e['name'])}(?![\w])", question, re.I)}
+    keep, size = [], 0
+    for i in sorted(range(len(entries)), key=lambda i: (i not in named, -i)):
+        size += len(json.dumps(entries[i], default=str))
+        if keep and (size > MAX_CATALOGUE_CHARS or len(keep) >= MAX_CATALOGUE):
+            break
+        keep.append(i)
+    return [entries[i] for i in sorted(keep)]
 
 
 def plan_schema(objects: list[dict]) -> dict:
@@ -42,9 +56,11 @@ def plan_schema(objects: list[dict]) -> dict:
 
 
 PLAN_PROMPT = """You plan GPU data operations for the user's question. Reply with JSON {"calls": [...]} using at most 3 calls, only when data is needed.
+Questions about the model, the GPU, the libraries or what has been done in this session need no calls: reply {"calls": []}.
 Tools: aggregate (group_by, metric_column, agg, descending, limit) for totals, rankings and time series; profile for row counts, duplicates and
 missing values; filter (column, op, value); deduplicate; search (query) on an object of kind index; predict (query) on a classifier; sample.
-Rules: use only the listed object ids and columns. To compare raw and cleaned data make one call on each. Use group_by "column:day" for daily figures.
+Rules: use only the listed object ids and columns. To compare raw and cleaned data make one call on each. A question asking which value of a column is highest or lowest always needs group_by on that column.
+For totals and rankings use the de-duplicated table with all its rows (not the raw one, not an already summarised one) unless asked otherwise. Use group_by "column:day" for daily figures.
 Examples:
 {"calls":[{"tool":"aggregate","object":"d1-2","group_by":["region"],"metric_column":"revenue_cents","agg":"sum","descending":true}]}
 {"calls":[{"tool":"profile","object":"d1-1"},{"tool":"profile","object":"d1-2"}]}
@@ -52,9 +68,11 @@ Examples:
 Objects:
 """
 
-ANSWER_PROMPT = """You are Atalla, a data engineering assistant. Answer using ONLY the measured tool results below and cite them as [T1], [T2].
-Copy numbers exactly as given: do not convert units, round or compute new totals. If the results do not answer the question, say what is missing.
-Keep it short."""
+ANSWER_PROMPT = """You are Atalla, a data engineering assistant. Answer using ONLY the measured tool results and the session facts below.
+Cite tool results as [T1], [T2]; session facts need no citation.
+Name the object each figure comes from.
+Copy numbers exactly as given: do not convert units, round or compute new totals. If neither answers the question, say what is missing.
+Keep it short and write plain text without Markdown."""
 
 
 def normalise(call: dict, objects: dict) -> dict:
@@ -132,8 +150,14 @@ def unverified_numbers(answer: str, results: list[dict], question: str) -> list[
                    if len(re.sub(r"\D", "", m)) >= 3 and m.replace(",", "").rstrip(".").removesuffix(".0").lstrip("-") not in known})
 
 
-def _objects(supervisor, selected: list[str]) -> list[dict]:
-    objects = catalogue(supervisor.data_state()["objects"], selected)
+def _facts(supervisor) -> str:
+    status = supervisor.status()
+    model_id = (status.get("model") or {}).get("model_id") or "the loaded model"
+    return briefing(status, supervisor.data_state()["objects"], model_id)
+
+
+def _objects(supervisor, selected: list[str], question: str) -> list[dict]:
+    objects = catalogue(supervisor.data_state()["objects"], selected, question)
     if not objects:
         raise SessionError("NOT_READY", "load a dataset first")
     return objects
@@ -142,7 +166,7 @@ def _objects(supervisor, selected: list[str]) -> list[dict]:
 def ask(supervisor, question: str, selected: list[str], request_id: str, emit) -> dict:
     if not question.strip() or len(question) > 2000:
         raise SessionError("BAD_REQUEST", "ask a question of at most 2000 characters")
-    objects = _objects(supervisor, selected)
+    objects = _objects(supervisor, selected, question)
     by_id = {o["id"]: o for o in objects}
     emit({"type": "status", "text": "planning"})
     planned = supervisor.structured([{"role": "system", "content": PLAN_PROMPT + json.dumps(objects)}, {"role": "user", "content": question}],
@@ -162,12 +186,13 @@ def ask(supervisor, question: str, selected: list[str], request_id: str, emit) -
         emit({"type": "tool", "result": results[-1]})
     evidence = json.dumps(results, default=str)[:MAX_RESULT_CHARS]
     emit({"type": "status", "text": "answering"})
+    facts = _facts(supervisor)
     reply = supervisor.generate(
         [{"role": "system", "content": ANSWER_PROMPT},
-         {"role": "user", "content": f"Question: {question}\nTool results: {evidence}" + (f"\nRefused calls: {json.dumps(refused)[:600]}" if refused else "")}],
+         {"role": "user", "content": f"{facts}\n\nQuestion: {question}\nTool results: {evidence}" + (f"\nRefused calls: {json.dumps(refused)[:600]}" if refused else "")}],
         600, 0.0, request_id, on_text=lambda text: emit({"type": "delta", "text": text}))
     return {"question": question, "answer": reply["text"], "finish_reason": reply["finish_reason"], "calls": calls, "results": results,
-            "refused": refused, "unverified_numbers": unverified_numbers(reply["text"], results, question),
+            "refused": refused, "unverified_numbers": unverified_numbers(reply["text"], [*results, {"session_facts": facts}], question),
             "code": codegen.render(calls, re.sub(r"\W", "", request_id)[-6:] or uuid.uuid4().hex[:6]) if calls else "",
             "timing": {k: reply[k] for k in ("ttft_s", "total_s")}, "provenance": reply["provenance"]}
 
@@ -230,7 +255,7 @@ def propose(supervisor, question: str, selected: list[str], request_id: str) -> 
     """A model-written cell, checked against the installed API (up to three attempts). It is returned for review, never run here."""
     from .client import api_surface
 
-    objects = _objects(supervisor, selected)
+    objects = _objects(supervisor, selected, question)
     api = api_surface(None)
     messages = [{"role": "system", "content": f"Write one short Python cell for the request. Reply with a single ```python block.\n{API_HELP}\n{CELL_HELP}\n"
                                               f"Objects: {json.dumps(objects)}"},
