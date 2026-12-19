@@ -518,3 +518,49 @@ def env_doctor():
 
 def main():
     app()
+session_app = typer.Typer(no_args_is_help=True, help="Persistent GPU workspace on a molab notebook host.")
+app.add_typer(session_app, name="session")
+
+
+def _session_call(action):
+    from .session import DEFAULT_ROOT, SessionError
+
+    try:
+        typer.echo(json.dumps(action(DEFAULT_ROOT), indent=2, default=str))
+    except SessionError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from None
+
+
+@session_app.command("start")
+def session_start():
+    """Start (or reconnect to) the supervisor and RAPIDS worker. Objects and the model stay resident until `stop`."""
+    from .session import GpuSession
+
+    _session_call(lambda root: GpuSession.start(root).status())
+
+
+@session_app.command("status")
+def session_status():
+    """State, objects, model, memory budget and recent jobs."""
+    from .session import GpuSession
+
+    _session_call(lambda root: GpuSession(root).status())
+
+
+@session_app.command("checkpoint")
+def session_checkpoint():
+    """Write the datasets to Parquet so a new session can restore them."""
+    from .session import GpuSession
+
+    _session_call(lambda root: GpuSession(root).checkpoint())
+
+
+@session_app.command("stop")
+def session_stop(checkpoint: bool = typer.Option(False, help="Save the datasets first.")):
+    """Unload the model, end the workers and free the GPU."""
+    from .session import GpuSession
+
+    _session_call(lambda root: GpuSession(root).shutdown(str(Path(root) / "checkpoint") if checkpoint else None))
+
+

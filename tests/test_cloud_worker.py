@@ -16,7 +16,7 @@ DB = "https://atalla-381f1-default-rtdb.firebaseio.com"
 
 
 def code(key=b"k" * 32, database=DB, uid="user-12345678", sid="s" * 43):
-    body = {"u": uid, "s": sid, "k": base64.urlsafe_b64encode(key).decode().rstrip("="), "d": database}
+    body = {"u": uid, "s": sid, "k": base64.urlsafe_b64encode(key).decode().rstrip("="), "d": database, "a": "public-web-key"}
     return cloud.CODE_PREFIX + base64.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
 
 
@@ -114,3 +114,25 @@ def test_direct_transport_runs_the_allowlisted_agent_only():
     assert transport.call("hello", {})["protocol"] == 1
     with pytest.raises(BridgeError):
         transport.call("main", {})
+
+
+def test_the_claim_proof_depends_on_the_key_and_session():
+    one = cloud.claim_proof(cloud.parse_code(code()))
+    assert len(one) == 43 and one != cloud.claim_proof(cloud.parse_code(code(key=b"j" * 32)))
+    assert one != cloud.claim_proof(cloud.parse_code(code(sid="t" * 43)))
+
+
+def test_identity_signs_in_once_and_refreshes_before_expiry(monkeypatch):
+    calls, now = [], [1000.0]
+
+    def post(self, host, path, body, content_type):
+        calls.append(path)
+        if path.endswith("signUp"):
+            return {"idToken": "t1", "refreshToken": "r", "localId": "anon", "expiresIn": "3600"}
+        return {"id_token": "t2", "refresh_token": "r2", "user_id": "anon", "expires_in": "3600"}
+
+    monkeypatch.setattr(cloud.Identity, "_post", post)
+    identity = cloud.Identity("public-web-key", clock=lambda: now[0])
+    assert (identity.token(), identity.token()) == ("t1", "t1") and identity.uid == "anon"
+    now[0] += 3400
+    assert identity.token() == "t2" and calls == ["/v1/accounts:signUp", "/v1/token"]

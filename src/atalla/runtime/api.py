@@ -42,8 +42,9 @@ class ChatHttpError(Exception):
 class Runtime:
     PROTOCOL = 1   # Studio <-> runtime handshake version (additive changes keep it; breaking ones raise it)
 
-    def __init__(self, workspace: Workspace, chat=None, bridge=None, chat_engine=None):
+    def __init__(self, workspace: Workspace, chat=None, bridge=None, chat_engine=None, session=None):
         self.workspace = workspace
+        self.session = session        # atalla.session.GpuSession (persistent GPU workspace) or None
         self.bridge = bridge          # runtime.molab_bridge.MolabBridge or None (no remote GPU configured)
         self.chat_engine = chat_engine  # the engine behind `chat`, for model load/unload routes
         self.guard = None
@@ -89,6 +90,49 @@ class Runtime:
             return self._chat().approve(body)
         except ChatError as error:
             raise ChatHttpError(error.status, str(error)) from None
+
+    # persistent GPU workspace (only when this host runs a session); see atalla.session.routes --------------------------------------
+    def _workspace_session(self, route: str, body: dict | None = None):
+        from ..session import routes
+        from ..session.protocol import SessionError
+
+        if self.session is None:
+            if body is None:
+                return {"configured": False}
+            raise ChatHttpError(HTTPStatus.SERVICE_UNAVAILABLE, "no persistent GPU session is running on this host")
+        try:
+            return routes.status(self.session) if body is None else routes.act(self.session, self.workspace, route, body)
+        except SessionError as error:
+            if body is None:
+                return {"configured": True, "state": "CLOSED" if error.code == "NOT_READY" else "DEGRADED", "detail": error.message}
+            raise ChatHttpError(routes.HTTP.get(error.code, 500), str(error)) from None
+
+    def get_workspace_status(self, query):
+        return self._workspace_session("status")
+
+    def post_workspace_ask(self, body):
+        return self._workspace_session("ask", body)
+
+    def post_workspace_propose(self, body):
+        return self._workspace_session("propose", body)
+
+    def post_workspace_apply(self, body):
+        return self._workspace_session("apply", body)
+
+    def post_workspace_cancel(self, body):
+        return self._workspace_session("cancel", body)
+
+    def post_workspace_load(self, body):
+        return self._workspace_session("load", body)
+
+    def post_workspace_data(self, body):
+        return self._workspace_session("data", body)
+
+    def post_workspace_model(self, body):
+        return self._workspace_session("model", body)
+
+    def post_workspace_shutdown(self, body):
+        return self._workspace_session("shutdown", body)
 
     # GET -------------------------------------------------------------
     def get_health(self, query):
@@ -508,7 +552,7 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
 
 
 def create_server(workspace_root, port: int = 8765, static: str | None = None,
-                  allow_origins: tuple[str, ...] = (), chat_engine=None, bridge=None):
+                  allow_origins: tuple[str, ...] = (), chat_engine=None, bridge=None, session=None):
     """Bind to loopback only. Returns ``(server, guard)``. `chat_engine` (optional) is an atalla.inference Engine; without one the chat status is OFFLINE."""
     server = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     guard = Guard(server.server_address[1], allow_origins)
@@ -517,7 +561,7 @@ def create_server(workspace_root, port: int = 8765, static: str | None = None,
         from ..inference.transport import ChatService
 
         chat = ChatService(chat_engine, "default")
-    runtime = Runtime(Workspace(workspace_root), chat, bridge, chat_engine)
+    runtime = Runtime(Workspace(workspace_root), chat, bridge, chat_engine, session)
     runtime.guard = guard
     if chat is not None:
         chat.context_provider = runtime.dataset_context
