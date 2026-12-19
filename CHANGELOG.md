@@ -1,5 +1,11 @@
 # Changelog
 
+On `main`, not in any released version yet:
+
+- `assistant.propose_cell`: the prompt now shows four short examples. Measured with the resident Qwen3.5-4B (research/atalla_code): correct
+  cells 25/100 to 85/100 on templated requests and 4/24 to 13/24 on hand-written ones; the latter two sets were used to choose the prompt.
+- research/atalla_code: execution-verified tasks, reward harness and a small LoRA/GRPO run. No model is shipped.
+
 ## 0.1.0a19
 
 Added
