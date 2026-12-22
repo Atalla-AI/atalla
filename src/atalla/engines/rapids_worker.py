@@ -778,42 +778,78 @@ def op_diag_nvforest(workdir, request, cupy, cudf):
 RAFT_DASK_CHILD = """
 import json, sys
 sys.path[:0] = json.loads(sys.argv[1])
-from dask.distributed import Client
+print("STAGE import", flush=True)
+from dask.distributed import Client, get_worker
 from dask_cuda import LocalCUDACluster
-from raft_dask.common import Comms
+from raft_dask.common import Comms, local_handle, perform_test_comms_allreduce
+def allreduce(session):
+    return bool(perform_test_comms_allreduce(local_handle(session, dask_worker=get_worker()), 0))
+print("STAGE cluster", flush=True)
 with LocalCUDACluster(CUDA_VISIBLE_DEVICES="0", n_workers=1, processes=True, silence_logs=40) as cluster, Client(cluster) as client:
     comms = Comms(client=client)
+    print("STAGE comms_init", flush=True)
     comms.init()
     try:
-        print(json.dumps({"workers": len(client.scheduler_info()["workers"]), "comms_initialized": bool(comms.sessionId)}))
+        print("STAGE comms_operation", flush=True)
+        reduced = [client.submit(allreduce, comms.sessionId, pure=False, workers=[w]).result(timeout=30) for w in comms.worker_addresses]
+        print(json.dumps({"workers": len(client.scheduler_info()["workers"]), "comms_initialized": bool(comms.sessionId), "allreduce_ok": all(reduced)}))
     finally:
+        print("STAGE destroy", flush=True)
         comms.destroy()
 """
-RAFT_DASK_TIMEOUT_S = 60
+RAFT_DASK_TIMEOUT_S = 90   # a cold first import of the RAPIDS libraries is slow; measured warm: about 8 s
+
+
+def last_stage(output: str) -> str:
+    """The last `STAGE <name>` marker the child printed: where it was when it hung or died."""
+    stages = [line.split(" ", 1)[1].strip() for line in (output or "").splitlines() if line.startswith("STAGE ")]
+    return stages[-1] if stages else "before import"
+
+
+def scrub_tail(text: str, limit: int = 600) -> str:
+    """A short, single-line stderr tail that carries no home path, token-like value or control characters."""
+    import re
+
+    text = re.sub(r"(?i)(token|key|secret|password)=\S+", r"\1=<redacted>", text or "")
+    text = re.sub(r"/home/[^/\s]+", "/home/<user>", text)
+    text = re.sub(r"[^\x20-\x7e\n]", "?", text)
+    return " | ".join(line.strip() for line in text.strip().splitlines()[-6:])[-limit:]
 
 
 def op_diag_raft_dask(workdir, request, cupy, cudf):
-    """Initialise RAFT communicators on a one-worker local CUDA cluster. This proves the init path on ONE GPU, not multi-GPU scaling.
-    It runs in a child process with a hard limit: on the molab sandbox `Comms.init()` hangs (and segfaults with NCCL debug logging)
-    on 2026-12-17 (hung on one attempt, segmentation fault on the next, in a clean environment), and a hang must become a reported
-    failure, not a stuck worker."""
+    """Initialise RAFT communicators on a one-worker local CUDA cluster and run one all-reduce over it. This proves the init path and a minimal
+    communicator operation on ONE GPU, not multi-GPU scaling. It runs in a child process with a hard limit, and a hang or a crash becomes a reported
+    failure that says which stage it reached and what the child wrote to stderr (bounded and scrubbed), not a stuck worker or a bare BLOCKED.
+    History: on the molab sandbox of 2026-12-17 `Comms.init()` hung once and segfaulted on the next attempt; on 2026-12-23 one 60 s timeout was
+    recorded in a notebook run and not reproduced in three later runs (about 8 s each), so the cause of that timeout is unestablished."""
+    import os
+    import signal
     import subprocess
+    import tempfile
 
-    child = subprocess.Popen([sys.executable, "-I", "-c", RAFT_DASK_CHILD, json.dumps(sys.path[:8])], stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, text=True, start_new_session=True)
-    try:
-        out, _ = child.communicate(timeout=RAFT_DASK_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        import os
-        import signal
-
-        os.killpg(child.pid, signal.SIGKILL)   # the cluster's worker processes are in the same group
-        child.communicate()
-        raise WorkerError("RAFT_DASK_COMMS_TIMEOUT", f"RAFT communicator initialisation did not finish in {RAFT_DASK_TIMEOUT_S} s") from None
+    with tempfile.TemporaryFile("w+") as errors:
+        child = subprocess.Popen([sys.executable, "-I", "-u", "-c", RAFT_DASK_CHILD, json.dumps(sys.path[:8])], stdout=subprocess.PIPE,
+                                 stderr=errors, text=True, start_new_session=True)
+        try:
+            out, _ = child.communicate(timeout=RAFT_DASK_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)   # the cluster's worker processes are in the same group; nothing else is signalled
+            out, _ = child.communicate()
+            errors.seek(0)
+            raise WorkerError("RAFT_DASK_COMMS_TIMEOUT", f"RAFT communicator did not finish in {RAFT_DASK_TIMEOUT_S} s; last stage: {last_stage(out)}; "
+                                                         f"stderr: {scrub_tail(errors.read())}") from None
+        errors.seek(0)
+        tail = scrub_tail(errors.read())
     if child.returncode != 0:
-        raise WorkerError("RAFT_DASK_COMMS_FAILED", f"the child process exited with status {child.returncode} (negative = killed by that signal; -11 is a segmentation fault)")
-    found = json.loads(out.strip().splitlines()[-1])
-    return {"result": {**found, "gpus": 1, "note": "single GPU: communicator setup only; multi-GPU scaling is not tested"}}
+        raise WorkerError("RAFT_DASK_COMMS_FAILED", f"the child exited with status {child.returncode} (negative = killed by that signal; -11 is a segmentation fault); "
+                                                    f"last stage: {last_stage(out)}; stderr: {tail}")
+    result_lines = [line for line in out.splitlines() if line.startswith("{")]   # STAGE markers share stdout; the result is the JSON line
+    if not result_lines:
+        raise WorkerError("RAFT_DASK_COMMS_FAILED", f"the child finished without a result; last stage: {last_stage(out)}; stderr: {tail}")
+    found = json.loads(result_lines[-1])
+    if not found.get("allreduce_ok"):
+        raise WorkerError("RAFT_DASK_COMMS_FAILED", f"communicator initialised but the all-reduce check returned {found.get('allreduce_ok')}")
+    return {"result": {**found, "gpus": 1, "note": "single GPU: communicator setup and a one-rank all-reduce; multi-GPU scaling is not tested"}}
 
 
 def op_diag_cucim(workdir, request, cupy, cudf):
