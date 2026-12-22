@@ -39,7 +39,12 @@ class MockModel:
 
 
 class VllmModel:
-    provenance = "UNVERIFIED"
+    @property
+    def provenance(self) -> str:
+        return self.engine._label   # from the allowlist evidence for the served model, not a constant
+
+    def token_count(self, request_id):
+        return self.engine.token_count(request_id)
 
     def __init__(self, config: dict):
         from ..inference import models
@@ -82,7 +87,8 @@ def handlers(model, config: dict, load_s: float) -> dict:
         total = time.perf_counter() - started
         cancelled = bool(getattr(model, "engine", None) and model.engine.was_cancelled(request_id)) or request_id in getattr(model, "cancelled", ())
         return {"text": "".join(parts), "finish_reason": "cancelled" if cancelled else "stop", "ttft_s": round(first or total, 4),
-                "total_s": round(total, 4), "chunks": len(parts), "provenance": model.provenance}
+                "total_s": round(total, 4), "chunks": len(parts), "provenance": model.provenance,
+                "tokens": getattr(model, "token_count", lambda _r: None)(request_id), "model_id": config.get("model_id")}
 
     def structured(args: dict, emit) -> dict:
         text = model.json(args["messages"], args["schema"], int(args.get("max_tokens", 512)), args["request_id"])

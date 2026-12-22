@@ -254,13 +254,14 @@ def test_backend_close_shuts_down_stops_the_loop_and_refuses_reuse(monkeypatch):
 
 def test_engine_loads_the_real_backend_class_only_when_every_gate_passes(monkeypatch):
     monkeypatch.setattr("atalla.inference.admission.check", lambda: [])  # vllm is a FAKE here; admission has its own tests
+    monkeypatch.setattr("atalla.inference.models.validated_on", lambda m, b: False)   # a fake module is not evidence: no GPU_VALIDATED claim
     install_fake_vllm(monkeypatch, ["ok"])
     monkeypatch.setattr("atalla.inference.compat.check", lambda sm, cuda: {"ok": True, "problems": []})
     e = VllmEngine(InferenceConfig(model_id=MODEL, revision=PINNED), sm=(12, 0), torch_cuda="13.0")
     e.load()
     try:
         deltas = list(e.stream(request()))
-        # a FAKE vllm module answered, but the engine cannot know that: the label stays UNVERIFIED and READY says "not yet run on a GPU"
+        # a FAKE vllm module answered, but the engine cannot know that; MODEL here has no allowlist evidence, so the label stays UNVERIFIED
         assert [d.text for d in deltas] == ["ok"] and e.health().provenance == "UNVERIFIED" and "UNVERIFIED" in e.health().detail
     finally:
         e.close()
@@ -349,3 +350,52 @@ def test_close_during_a_generation_stops_it_before_shutting_down(monkeypatch):
     e.close()
     worker.join(10)
     assert not worker.is_alive() and len(seen) < 2000 and calls.shutdown_called and e.health().state == "OFFLINE"
+
+
+def _gated_engine(monkeypatch, model_id, revision, admitted=True):
+    monkeypatch.setattr("atalla.inference.admission.check", lambda: [] if admitted else ["native module differs"])
+    install_fake_vllm(monkeypatch, ["ok"])
+    monkeypatch.setattr("atalla.inference.compat.check", lambda sm, cuda: {"ok": True, "problems": []})
+    return VllmEngine(InferenceConfig(model_id=model_id, revision=revision), sm=(12, 0), torch_cuda="13.0")
+
+
+def test_label_is_gpu_validated_only_with_allowlist_evidence_and_an_admitted_build(monkeypatch):
+    from atalla.inference import models
+
+    evidence = next(m for m in models.allowed_models() if models.validated_on(m, "vllm"))
+    e = _gated_engine(monkeypatch, evidence, models.pinned_revision(evidence))
+    assert e._label == "UNVERIFIED"                      # before load nothing has been admitted
+    e.load()
+    try:
+        assert e._label == "GPU_VALIDATED"
+    finally:
+        e.close()
+
+
+def test_candidate_model_stays_unverified_even_on_an_admitted_build(monkeypatch):
+    from atalla.inference import models
+
+    candidate = "Qwen/Qwen3.5-27B-FP8"
+    assert not models.validated_on(candidate, "vllm")
+    e = _gated_engine(monkeypatch, candidate, models.pinned_revision(candidate))
+    e.load()
+    try:
+        assert e._label == "UNVERIFIED" and e.health().provenance == "UNVERIFIED"
+    finally:
+        e.close()
+
+
+def test_stream_token_count_is_the_backends_count_not_the_chunk_count():
+    class Counting(FakeBackend):
+        def generate_stream(self, messages, max_tokens, temperature, should_stop):
+            yield from super().generate_stream(messages, max_tokens, temperature, should_stop)
+            self.last_tokens = 17
+
+    e = engine(Counting())
+    e.load()
+    list(e.stream(request()))
+    assert e.token_count(request().request_id) == 17
+    e2 = engine(FakeBackend())
+    e2.load()
+    list(e2.stream(request()))
+    assert e2.token_count(request().request_id) is None   # a backend that cannot count says so

@@ -96,6 +96,7 @@ class VllmBackend:
         if self._llm is None:
             raise EngineUnavailableError("model not loaded")
         self.last_finish = None
+        self.last_tokens = 0      # output tokens counted from vLLM's own token ids (delta mode: only the new ones)
         prompt, max_tokens = self._fit(messages, max_tokens)
         deadline = time.monotonic() + self._config.request_timeout_s
         params = self._sampling_params(max_tokens=max_tokens, temperature=temperature, output_kind=self._delta)
@@ -105,6 +106,8 @@ class VllmBackend:
             try:
                 async for output in llm.generate({"prompt": prompt}, params, rid):
                     text = output.outputs[0].text if output.outputs else ""
+                    if output.outputs:
+                        self.last_tokens += len(getattr(output.outputs[0], "token_ids", ()) or ())
                     if text:
                         pieces.put(text)
                     if output.finished:

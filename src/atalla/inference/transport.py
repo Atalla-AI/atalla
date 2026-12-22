@@ -140,7 +140,9 @@ class ChatService:
                 yield frame("proposal", seq, request_id=request.request_id, proposal=proposal.model_dump(exclude={"schema_version"}), provenance=provenance)
                 seq += 1
             reported = getattr(self.engine, "finish_reason", lambda _r: None)(request.request_id)
-            yield frame("done", seq, request_id=request.request_id, finish="cancelled" if cancelled else reported or "stop", tokens=len(text_parts), provenance=provenance)
+            counted = getattr(self.engine, "token_count", lambda _r: None)(request.request_id)
+            # `tokens` is the backend's exact output-token count, or null when it cannot say; `chunks` is only how many stream fragments were sent
+            yield frame("done", seq, request_id=request.request_id, finish="cancelled" if cancelled else reported or "stop", tokens=counted, chunks=len(text_parts), provenance=provenance)
         finally:
             # GeneratorExit (client went away) lands here: stop the engine so the GPU is not left generating for nobody.
             if self.engine is not None:

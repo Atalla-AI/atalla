@@ -38,6 +38,12 @@ def chat_template_kwargs(model_id: str) -> dict:
     return dict(_CANDIDATES[model_id].get("chat_template_kwargs", {}))
 
 
+def validated_on(model_id: str, backend: str) -> bool:
+    """True only when the allowlist records GPU evidence for this exact pinned revision on `backend`."""
+    meta = _CANDIDATES.get(model_id)
+    return bool(meta) and backend in meta["validated_backends"]
+
+
 def pinned_revision(model_id: str) -> str:
     if model_id not in _CANDIDATES:
         raise ValueError(f"model {model_id!r} is not on the Atalla allowlist")
