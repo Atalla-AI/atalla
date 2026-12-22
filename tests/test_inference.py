@@ -191,3 +191,13 @@ def test_transformers_import_loads_no_heavy_runtime():
             "print([m for m in ('torch','vllm','cupy','transformers','huggingface_hub') if m in sys.modules])")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={"PYTHONPATH": os.pathsep.join(sys.path), "PATH": ""})
     assert out.stdout.strip() == "[]", out.stderr
+
+
+def test_qwen35_27b_fp8_is_a_candidate_not_a_validated_model():
+    model = "Qwen/Qwen3.5-27B-FP8"
+    assert model in models.allowed_models()
+    assert len(models.pinned_revision(model)) == 40
+    info = models.model_info(model, models.pinned_revision(model))
+    assert info.license == "apache-2.0" and info.validated_backends == ()
+    assert models.engine_args(model) == {"language_model_only": True}
+    assert models.chat_template_kwargs(model) == {"enable_thinking": False}
