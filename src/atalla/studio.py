@@ -50,11 +50,12 @@ def _fp_path() -> str:
     return os.path.join(cloud_worker.ROOT, "login.fp")
 
 
-def login(code: str | None = None, *, relogin: bool = False) -> dict:
+def login(code: str | None = None, *, relogin: bool = False, authorize: bool = False) -> dict:
     """Start (or keep) the Studio relay worker on this host. Returns the sanitized worker state.
 
     A running worker is reused only when no code is given or the given code is for the same Studio session.
     A different code is never ignored: pass ``relogin=True`` to replace the running worker.
+    ``authorize=True`` asks Studio for approval through a link instead of a pasted code (see ``atalla.pairing``).
     """
     from .runtime import cloud_worker
 
@@ -72,6 +73,12 @@ def login(code: str | None = None, *, relogin: bool = False) -> dict:
             return cloud_worker.status()
         raise cloud_worker.CloudError("a Studio worker is already running and this code is not known to belong to it; "
                                       "call atalla.login(code, relogin=True) to replace it, or atalla.logout() first")
+    if authorize and not (code or "").strip():
+        from . import pairing
+
+        pending = pairing.begin()
+        print(f"Open this link while signed in to Atalla Studio, then press Approve:\n  {pending.url}", flush=True)
+        code = pending.wait()
     value = _code(code)
     fingerprint = _fingerprint(value)             # a bad code fails here, before anything is started
     state = cloud_worker.start(value)
