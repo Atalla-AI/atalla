@@ -36,15 +36,51 @@ def _code(code: str | None) -> str:
     return found
 
 
-def login(code: str | None = None, *, relogin: bool = False) -> dict:
-    """Start (or keep) the Studio relay worker on this host. Returns the sanitized worker state."""
+def _fingerprint(code: str) -> str:
+    import hashlib
+
+    from .runtime.cloud_worker import parse_code
+
+    return hashlib.sha256(parse_code(code).sid.encode()).hexdigest()[:16]
+
+
+def _fp_path() -> str:
     from .runtime import cloud_worker
 
-    if not relogin and cloud_worker.status().get("state") in LIVE:
-        return cloud_worker.status()          # like wandb: an existing session is reused
+    return os.path.join(cloud_worker.ROOT, "login.fp")
+
+
+def login(code: str | None = None, *, relogin: bool = False) -> dict:
+    """Start (or keep) the Studio relay worker on this host. Returns the sanitized worker state.
+
+    A running worker is reused only when no code is given or the given code is for the same Studio session.
+    A different code is never ignored: pass ``relogin=True`` to replace the running worker.
+    """
+    from .runtime import cloud_worker
+
+    live = cloud_worker.status().get("state") in LIVE
+    explicit = bool((code or "").strip())
+    if live and not relogin:
+        if not explicit:
+            return cloud_worker.status()          # like wandb: an existing session is reused
+        try:
+            with open(_fp_path()) as handle:
+                same = handle.read().strip() == _fingerprint(code)
+        except OSError:
+            same = False
+        if same:
+            return cloud_worker.status()
+        raise cloud_worker.CloudError("a Studio worker is already running and this code is not known to belong to it; "
+                                      "call atalla.login(code, relogin=True) to replace it, or atalla.logout() first")
     value = _code(code)
-    cloud_worker.parse_code(value)            # a bad code fails here, before anything is started
+    fingerprint = _fingerprint(value)             # a bad code fails here, before anything is started
     state = cloud_worker.start(value)
+    try:
+        os.makedirs(cloud_worker.ROOT, exist_ok=True)
+        with open(_fp_path(), "w") as handle:
+            handle.write(fingerprint)
+    except OSError:
+        pass
     return {k: v for k, v in state.items() if k not in ("code", "key", "token")}
 
 
