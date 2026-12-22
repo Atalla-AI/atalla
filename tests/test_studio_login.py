@@ -53,11 +53,16 @@ def test_missing_code_explains_where_to_get_one_without_prompting_when_not_a_ter
         atalla.login()
 
 
-def test_live_session_is_reused_unless_relogin(fake, monkeypatch):
+def test_live_session_with_a_different_code_is_refused_not_ignored(fake, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_worker, "status", lambda: {"state": "CONNECTED", "pid": 9})
-    assert atalla.login(make_code())["pid"] == 9 and fake == []
-    atalla.login(make_code(), relogin=True)
+    monkeypatch.setattr(cloud_worker, "ROOT", str(tmp_path))
+    with pytest.raises(cloud_worker.CloudError, match="relogin=True"):
+        atalla.login(make_code())
+    assert fake == []
+    assert atalla.login()["pid"] == 9                       # no code: reuse the running session
+    atalla.login(make_code(), relogin=True)                 # explicit replacement
     assert len(fake) == 1
+    assert atalla.login(make_code())["pid"] == 9            # same session code now recognised, reused
 
 
 def test_logout_and_status_delegate(fake):
