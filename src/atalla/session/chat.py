@@ -27,6 +27,7 @@ class SessionChatEngine:
         self.session, self.model_id = session, model_id
         self._cancelled: set[str] = set()
         self._finished: dict[str, str] = {}
+        self._tokens: dict[str, int] = {}
 
     def health(self) -> RuntimeHealth:
         try:
@@ -73,6 +74,11 @@ class SessionChatEngine:
     def stream(self, request: ChatRequest) -> Iterator[ChatDelta]:
         items: queue.Queue = queue.Queue()
         messages = self._messages(request)
+        try:   # the label comes from the model worker's own report for the model it actually serves
+            label = (self.session.status().get("model") or {}).get("provenance") or "UNVERIFIED"
+        except SessionError:
+            label = "UNVERIFIED"
+        label = label if label in ("MOCKED", "GPU_VALIDATED", "UNVERIFIED") else "UNVERIFIED"
 
         def run() -> None:
             try:
@@ -80,6 +86,10 @@ class SessionChatEngine:
                     "messages": messages, "max_tokens": request.max_tokens,
                     "temperature": request.temperature, "request_id": request.request_id}, on_event=lambda e: items.put(e["text"]))
                 self._finished[request.request_id] = reply["finish_reason"]
+                if isinstance(reply.get("tokens"), int):
+                    self._tokens[request.request_id] = reply["tokens"]
+                    while len(self._tokens) > 512:
+                        self._tokens.pop(next(iter(self._tokens)))
                 items.put(None)
             except BaseException as error:
                 items.put(error)
@@ -91,7 +101,7 @@ class SessionChatEngine:
                 if isinstance(item, BaseException):
                     ended = True
                     raise EngineUnavailableError(str(item)[:300])
-                yield ChatDelta(request_id=request.request_id, index=index, text=item, provenance="UNVERIFIED")
+                yield ChatDelta(request_id=request.request_id, index=index, text=item, provenance=label)
                 index += 1
             ended = True
         finally:
@@ -104,6 +114,9 @@ class SessionChatEngine:
             self.session.model.cancel(request_id)
         except SessionError:
             pass
+
+    def token_count(self, request_id: str) -> int | None:
+        return self._tokens.get(request_id)
 
     def was_cancelled(self, request_id: str) -> bool:
         return request_id in self._cancelled

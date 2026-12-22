@@ -189,3 +189,37 @@ def test_no_proposals_without_opted_in_dataset_context(mock):
     port, guard = mock
     ev = events(call(port, guard.token, "POST", "/api/chat/stream", chat_body("req-00000016", "missing values? save a rule"))[1])
     assert not [e for e, _ in ev if e == "proposal"]
+
+
+def test_done_event_reports_exact_tokens_or_null_and_chunks_separately():
+    import json as _json
+
+    from atalla.inference.transport import ChatService
+
+    class Counted:
+        def __init__(self, tokens):
+            self.tokens = tokens
+
+        def health(self):
+            from atalla.inference.protocol import RuntimeHealth
+            return RuntimeHealth(state="READY", provenance="UNVERIFIED", backend="vllm", detail="x")
+
+        def stream(self, request):
+            from atalla.inference.protocol import ChatDelta
+            for i, t in enumerate(["a", "b", "c"]):
+                yield ChatDelta(request_id=request.request_id, index=i, text=t, provenance="UNVERIFIED")
+
+        def token_count(self, _r):
+            return self.tokens
+
+        def cancel(self, _r):
+            pass
+
+    from atalla.inference.protocol import ChatRequest
+    for tokens in (41, None):
+        transport = ChatService(Counted(tokens))
+        req = ChatRequest(request_id="req-token-0001", workspace_id="w", model_id=MODEL, messages=[{"role": "user", "content": "hi"}], max_tokens=8)
+        transport.acquire(req.request_id)
+        frames = [f.decode() for f in transport.stream(req)]
+        done = _json.loads(frames[-1].split("data: ", 1)[1])
+        assert done["tokens"] == tokens and done["chunks"] == 3

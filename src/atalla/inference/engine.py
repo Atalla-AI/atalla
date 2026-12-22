@@ -85,10 +85,17 @@ class VllmEngine:
         self._lock = threading.Lock()
         self._busy = threading.Lock()
         self._closing = threading.Event()
+        self._tokens: OrderedDict[str, int] = OrderedDict()
+        self._admitted = False   # set only when load() verified the installed native modules against the admitted build
 
     @property
     def _label(self) -> str:
-        return "MOCKED" if self._injected is not None else "UNVERIFIED"
+        if self._injected is not None:
+            return "MOCKED"
+        # GPU_VALIDATED only when the allowlist records GPU evidence for this exact revision on this backend; a candidate model stays UNVERIFIED
+        from . import models
+
+        return "GPU_VALIDATED" if self._admitted and models.validated_on(self.config.model_id, "vllm") else "UNVERIFIED"
 
     def health(self) -> RuntimeHealth:
         if self._backend is None:
@@ -100,6 +107,7 @@ class VllmEngine:
 
     def load(self):
         self._closing.clear()
+        self._admitted = False
         if self._injected is None:
             if self.sm is None and self.torch_cuda is None:
                 self.sm, self.torch_cuda = compat.measure()   # measured here, never assumed; unknown stays a refusal
@@ -109,6 +117,7 @@ class VllmEngine:
             problems = admission.check()
             if problems:
                 raise EngineUnavailableError("inference refused: " + "; ".join(problems[:3]))
+            self._admitted = True
         from . import models
 
         if self.config.model_id not in models.allowed_models():
@@ -128,6 +137,11 @@ class VllmEngine:
     def was_cancelled(self, request_id: str) -> bool:
         with self._lock:
             return request_id in self._cancelled
+
+    def token_count(self, request_id: str) -> int | None:
+        """Exact output tokens as the backend counted them; None when the backend cannot say (never the number of stream chunks)."""
+        with self._lock:
+            return self._tokens.get(request_id)
 
     def finish_reason(self, request_id: str) -> str | None:
         """"stop" or "length" as vLLM reported it, when the request ran to the end."""
@@ -168,6 +182,12 @@ class VllmEngine:
                 if piece:
                     yield ChatDelta(request_id=request.request_id, index=index, text=piece, provenance=self._label)
             reason = getattr(backend, "last_finish", None)
+            counted = getattr(backend, "last_tokens", None)
+            with self._lock:
+                if isinstance(counted, int) and counted > 0:
+                    self._tokens[request.request_id] = counted
+                    while len(self._tokens) > MAX_REMEMBERED:
+                        self._tokens.popitem(last=False)
             if reason in ("stop", "length"):
                 with self._lock:
                     self._finished[request.request_id] = reason
