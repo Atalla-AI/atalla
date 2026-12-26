@@ -175,3 +175,33 @@ def test_offline_run_records_nothing_automatically(runs):
 def test_routes_are_allowlisted_for_the_cloud_worker():
     assert allowed("GET", "tracking/runs") and allowed("GET", "tracking/events?run=a&project=b&after=0") and allowed("POST", "tracking/ack")
     assert not allowed("GET", "tracking/ack") and not allowed("POST", "tracking/runs") and not allowed("GET", "tracking/file")
+
+
+BIG = [2**53, 2**53 + 1, 9_007_199_254_740_993, 2**63 - 1, -(2**63), -(2**53) - 1, 123_456_789_012_345_678_901_234_567_890]
+
+
+def test_integers_beyond_javascript_precision_travel_as_strings_and_round_trip(runs):
+    run = atalla.init("p", id="big", mode="online")
+    for i, value in enumerate(BIG):
+        run.log({"revenue_cents": value, "safe": 2**53 - 1, "ratio": 0.1}, step=i)
+    batch = sync.read_batch(runs, "p", "big", limit=200)
+    assert batch["events"][0]["projection"] == "atalla.projection/2"
+    wire_text = json.dumps(batch)
+    decoded = json.loads(wire_text)
+    for value, event in zip(BIG, decoded["events"]):
+        assert event["data"]["revenue_cents"] == {"$int64": str(value)}                 # never a number a browser could round
+        assert sync.unwire(event["data"])["revenue_cents"] == value
+        assert event["data"]["safe"] == 2**53 - 1 and event["data"]["ratio"] == 0.1      # safe ints and floats are untouched
+    # nothing a browser parses as a bare number exceeds 2**53
+    import re
+    assert not [m for m in re.findall(r"(?<![\"\w.])-?\d{17,}(?![\"\w.])", wire_text)]
+
+
+def test_big_integers_inside_operations_and_pipelines_are_wrapped_too(runs):
+    run = atalla.init("p", id="bigops", mode="online")
+    run._emit("operation", {"method": "aggregate", "ok": True, "seconds": 1.0, "inputs": [], "outputs": [{"id": "h", "name": "n", "version": 1, "kind": "frame", "rows": 2**60}]})
+    run._emit("pipeline", {"original_rows": 2**62, "final_rows": 5, "steps": [{"op": "x", "rows_in": 2**55, "rows_out": 1}]})
+    events = sync.read_batch(runs, "p", "bigops")["events"]
+    assert events[0]["data"]["outputs"][0]["rows"] == {"$int64": str(2**60)}
+    assert events[1]["data"]["original_rows"] == {"$int64": str(2**62)} and events[1]["data"]["steps"][0]["rows_in"] == {"$int64": str(2**55)}
+    assert sync.unwire(events[1]["data"])["original_rows"] == 2**62

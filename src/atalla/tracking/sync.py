@@ -17,12 +17,41 @@ from .errors import TrackingError
 from .journal import read_events
 from .validation import digest
 
-PROJECTION = "atalla.projection/1"
+PROJECTION = "atalla.projection/2"
+SAFE_INT = 2**53 - 1   # largest integer a JavaScript number holds exactly
+INT_KEY = "$int64"
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_BATCH, MAX_BATCH_BYTES, MAX_RUNS = 200, 400_000, 100
 ACK_FILE = "sync.json"
 
 _NUM = (int, float)
+
+
+def wire(value, depth: int = 0):
+    """Versioned wire form (atalla.projection/2): an integer a JavaScript number cannot hold exactly travels as ``{"$int64": "<decimal string>"}``.
+    Everything else is unchanged. Without this, money in cents, counts and ids above 2**53 would be silently rounded by the browser's JSON parser."""
+    if depth > 8:
+        return None
+    if isinstance(value, bool) or value is None or isinstance(value, (str, float)):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= SAFE_INT else {INT_KEY: str(value)}
+    if isinstance(value, list):
+        return [wire(v, depth + 1) for v in value]
+    if isinstance(value, dict):
+        return {k: wire(v, depth + 1) for k, v in value.items()}
+    return None
+
+
+def unwire(value):
+    """Inverse of :func:`wire` (used by tests and by anything reading a mirrored record in Python)."""
+    if isinstance(value, dict):
+        if set(value) == {INT_KEY} and isinstance(value[INT_KEY], str):
+            return int(value[INT_KEY])
+        return {k: unwire(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [unwire(v) for v in value]
+    return value
 
 
 def runs_root(online: bool = False) -> Path:
@@ -108,7 +137,7 @@ def project_event(event: dict) -> dict:
     else:
         out = None   # reports and unknown kinds are not mirrored
     return {"seq": event["seq"], "event_id": event["event_id"], "kind": kind, "step": event.get("step"), "ts": event.get("ts"), "mono": event.get("mono"),
-            "sha256": digest(event), "projection": PROJECTION, "data": out}
+            "sha256": digest(event), "projection": PROJECTION, "data": wire(out) if out is not None else None}
 
 
 # -- the three routes --------------------------------------------------------------------------------------------------------
