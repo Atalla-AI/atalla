@@ -280,6 +280,46 @@ class Runtime:
         except PermissionError as error:
             raise ChatHttpError(403, str(error)) from None
 
+    # Python-owned workflows (atalla.session.workflows): the browser submits a typed definition and reads status; all execution happens here -----------
+    def _runner(self):
+        if self.session is None:
+            raise ChatHttpError(HTTPStatus.SERVICE_UNAVAILABLE, "no persistent GPU session is running on this host")
+        with self.lock:
+            if getattr(self, "_workflow_runner", None) is None:
+                from ..session.workflows import WorkflowRunner
+
+                self._workflow_runner = WorkflowRunner(self.session)
+            return self._workflow_runner
+
+    def _workflow_call(self, fn):
+        from ..session.workflows import WorkflowError
+
+        try:
+            return fn()
+        except WorkflowError as error:
+            raise ChatHttpError(HTTPStatus.CONFLICT if error.plan else HTTPStatus.BAD_REQUEST, "; ".join(error.problems)[:600]) from None
+        except LookupError as error:
+            raise ChatHttpError(404, str(error)) from None
+
+    def post_workflows_plan(self, body):
+        return self._workflow_call(lambda: self._runner().plan(body.get("workflow")))
+
+    def post_workflows_start(self, body):
+        def start():
+            execution = self._runner().start(body.get("workflow"), key=str(body["key"]) if body.get("key") else None, confirmation=body.get("confirmation") or None,
+                                             track="online" if body.get("track") == "online" else None, narration="prompt", reuse=str(body.get("reuse") or "new_version"))
+            return execution.view()
+        return self._workflow_call(start)
+
+    def get_workflows_status(self, query):
+        return self._workflow_call(lambda: self._runner().status(query.get("id", "")))
+
+    def post_workflows_cancel(self, body):
+        return self._workflow_call(lambda: self._runner().cancel(str(body.get("id", ""))))
+
+    def get_workflows_list(self, query):
+        return {"executions": self._runner().list()}
+
     def get_report(self, query):
         return self.workspace.report(query["run"])
 

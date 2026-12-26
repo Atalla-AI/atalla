@@ -1,0 +1,1429 @@
+[
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "daily-revenue-trend",
+  "title": "Daily revenue trend",
+  "summary": "Groups revenue by calendar day and asks Qwen to describe the trend, the best day and the weakest day from the measured values.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/dagre",
+   "idea": "Automatic top-to-bottom layout of a directed graph."
+  },
+  "requires": [
+   {
+    "object": "sales_clean",
+    "columns": [
+     "created_at",
+     "revenue_cents"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_clean"
+    },
+    "position": {
+     "x": 120,
+     "y": 0
+    }
+   },
+   {
+    "id": "by_day",
+    "op": "aggregate",
+    "params": {
+     "group_by": [
+      "created_at:day"
+     ],
+     "aggregations": [
+      {
+       "function": "sum",
+       "column": "revenue_cents"
+      }
+     ]
+    },
+    "position": {
+     "x": 120,
+     "y": 130
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Describe the daily revenue trend. Which day is highest and which is lowest, and by how much?"
+    },
+    "position": {
+     "x": 120,
+     "y": 260
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "by_day",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "by_day",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "dedupe-and-profile",
+  "title": "Remove duplicates, measure quality, ask Qwen",
+  "summary": "Loads the raw sales table, removes exact duplicates on the GPU, profiles the result and has Qwen explain the data-quality figures.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/overview",
+   "idea": "A small left-to-right flow with controls and minimap."
+  },
+  "requires": [
+   {
+    "object": "sales_raw",
+    "columns": [
+     "ticket_id",
+     "region",
+     "revenue_cents"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_raw"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "dedupe",
+    "op": "dedupe_exact",
+    "params": {},
+    "position": {
+     "x": 240,
+     "y": 80
+    }
+   },
+   {
+    "id": "profile",
+    "op": "profile",
+    "params": {},
+    "position": {
+     "x": 480,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Explain what the profile of the de-duplicated table shows: its row count, how many exact duplicate rows remain, and which columns have missing values."
+    },
+    "position": {
+     "x": 720,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "dedupe",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "rows"
+   },
+   {
+    "source": "dedupe",
+    "target": "profile",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "unique rows"
+   },
+   {
+    "source": "profile",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "measured"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "release",
+  "id": "free-everything-in-vram",
+  "title": "Free all Studio data, kept results and the model",
+  "summary": "Releases wf_ and keep_ objects, then unloads the Qwen model. Notebook-30 objects are not touched; use 'Free the notebook-30 RAPIDS data' for those.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/unmount",
+   "idea": "Tearing down a whole subtree in order."
+  },
+  "requires": [],
+  "nodes": [
+   {
+    "id": "before",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "scratch",
+    "op": "gpu_release",
+    "params": {
+     "prefix": "wf_"
+    },
+    "position": {
+     "x": 230,
+     "y": 80
+    }
+   },
+   {
+    "id": "kept",
+    "op": "gpu_release",
+    "params": {
+     "prefix": "keep_"
+    },
+    "position": {
+     "x": 460,
+     "y": 80
+    }
+   },
+   {
+    "id": "model",
+    "op": "qwen_unload",
+    "params": {},
+    "position": {
+     "x": 690,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "before",
+    "target": "scratch",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "scratch",
+    "target": "kept",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "kept",
+    "target": "model",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "release",
+  "id": "free-kept-results",
+  "title": "Free kept results (keep_\u2026)",
+  "summary": "Releases every result that was kept with a keep_ name. Notebook data and the model stay.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/reset",
+   "idea": "Reset a working area to a clean state."
+  },
+  "requires": [],
+  "nodes": [
+   {
+    "id": "before",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "free",
+    "op": "gpu_release",
+    "params": {
+     "prefix": "keep_"
+    },
+    "position": {
+     "x": 250,
+     "y": 80
+    }
+   },
+   {
+    "id": "after",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 480,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "before",
+    "target": "free",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "free",
+    "target": "after",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "release",
+  "id": "free-notebook-30-data",
+  "title": "Free the notebook-30 RAPIDS data",
+  "summary": "Releases the named notebook-30 objects (sales, regions, help articles, aggregates, classifier and index). The model stays loaded.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/reset",
+   "idea": "Reset a working area to a clean state."
+  },
+  "requires": [],
+  "nodes": [
+   {
+    "id": "before",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "free",
+    "op": "gpu_release",
+    "params": {
+     "names": [
+      "sales_raw",
+      "sales_clean",
+      "regions_dim",
+      "kb",
+      "high_value_sales",
+      "sales_with_territory",
+      "revenue_by_region",
+      "revenue_by_day",
+      "revenue_by_territory",
+      "category_model",
+      "kb_index"
+     ]
+    },
+    "position": {
+     "x": 250,
+     "y": 80
+    }
+   },
+   {
+    "id": "after",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 520,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "before",
+    "target": "free",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "free",
+    "target": "after",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "release",
+  "id": "free-studio-scratch-objects",
+  "title": "Free Studio's scratch objects (wf_\u2026)",
+  "summary": "Releases the temporary objects that Run on GPU leaves behind (wf_\u2026). Your notebook data, kept results and the model stay.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/reset",
+   "idea": "Reset a working area to a clean state."
+  },
+  "requires": [],
+  "nodes": [
+   {
+    "id": "before",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "free",
+    "op": "gpu_release",
+    "params": {
+     "prefix": "wf_"
+    },
+    "position": {
+     "x": 250,
+     "y": 80
+    }
+   },
+   {
+    "id": "after",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 480,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "before",
+    "target": "free",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "free",
+    "target": "after",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "help-center-search",
+  "title": "Search the help centre, let Qwen answer",
+  "summary": "Builds a cuVS vector index over the help articles, finds the nearest articles for a customer question and has Qwen say which article applies.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/add-node-on-drop",
+   "idea": "Adding the next node where a connection is dropped."
+  },
+  "requires": [
+   {
+    "object": "kb",
+    "columns": [
+     "doc_id",
+     "category",
+     "body"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "kb"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "index",
+    "op": "gpu_vector_index",
+    "params": {
+     "text_column": "body"
+    },
+    "position": {
+     "x": 230,
+     "y": 80
+    }
+   },
+   {
+    "id": "search",
+    "op": "gpu_search",
+    "params": {
+     "query": "A customer says they were charged twice for one order",
+     "top_k": 3
+    },
+    "position": {
+     "x": 480,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Which help article best answers the customer question, and why? Quote its doc_id and category from the evidence."
+    },
+    "position": {
+     "x": 740,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "index",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "index",
+    "target": "search",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "search",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "high-value-orders",
+  "title": "High-value orders by region",
+  "summary": "Filters orders of at least 100,000 cents, counts and sums them per region on the GPU, then Qwen summarises where large orders come from.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/validation",
+   "idea": "Connections are validated by port type before they are accepted."
+  },
+  "requires": [
+   {
+    "object": "sales_clean",
+    "columns": [
+     "region",
+     "revenue_cents",
+     "ticket_id"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_clean"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "big",
+    "op": "filter",
+    "params": {
+     "column": "revenue_cents",
+     "op": "ge",
+     "value": 100000
+    },
+    "position": {
+     "x": 240,
+     "y": 80
+    }
+   },
+   {
+    "id": "by_region",
+    "op": "aggregate",
+    "params": {
+     "group_by": [
+      "region"
+     ],
+     "aggregations": [
+      {
+       "function": "sum",
+       "column": "revenue_cents"
+      },
+      {
+       "function": "count",
+       "column": "ticket_id"
+      }
+     ]
+    },
+    "position": {
+     "x": 500,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Which regions have the most high-value orders and the largest high-value revenue? Compare count and total."
+    },
+    "position": {
+     "x": 780,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "big",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "big",
+    "target": "by_region",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "by_region",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "persist",
+  "id": "keep-deduplicated-sales",
+  "title": "Keep the de-duplicated sales table in VRAM",
+  "summary": "Removes exact duplicates on the GPU and keeps the result resident as keep_sales_deduped, then checks that the model and every object are still loaded.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/overview",
+   "idea": "A short pipeline whose last stage is a status read."
+  },
+  "requires": [
+   {
+    "object": "sales_raw",
+    "columns": [
+     "ticket_id"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_raw"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "dedupe",
+    "op": "dedupe_exact",
+    "params": {
+     "keep_as": "keep_sales_deduped"
+    },
+    "position": {
+     "x": 230,
+     "y": 80
+    }
+   },
+   {
+    "id": "state",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 470,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Report from the evidence only: is the model still loaded and how many times has it been loaded (model_loads), which resident objects exist (name the keep_ ones), and how much GPU memory is used of the total."
+    },
+    "position": {
+     "x": 700,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "dedupe",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "table"
+   },
+   {
+    "source": "dedupe",
+    "target": "state",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "kept as keep_sales_deduped"
+   },
+   {
+    "source": "state",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "status"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "persist",
+  "id": "keep-help-index",
+  "title": "Keep the help-centre vector index in VRAM",
+  "summary": "Builds the cuVS index over the help articles and keeps it resident as keep_help_index for repeated searches.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/add-node-on-drop",
+   "idea": "Adding the next step where a connection ends."
+  },
+  "requires": [
+   {
+    "object": "kb",
+    "columns": [
+     "body"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "kb"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "index",
+    "op": "gpu_vector_index",
+    "params": {
+     "text_column": "body",
+     "keep_as": "keep_help_index"
+    },
+    "position": {
+     "x": 240,
+     "y": 80
+    }
+   },
+   {
+    "id": "state",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 490,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Report from the evidence only: is the model still loaded and how many times has it been loaded (model_loads), which resident objects exist (name the keep_ ones), and how much GPU memory is used of the total."
+    },
+    "position": {
+     "x": 720,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "index",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "index",
+    "target": "state",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "state",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "persist",
+  "id": "keep-revenue-by-region",
+  "title": "Keep revenue by region in VRAM",
+  "summary": "Aggregates revenue per region and keeps the small result resident as keep_revenue_by_region so later workflows and charts can reuse it without recomputing.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/customnode",
+   "idea": "Typed handles on custom nodes."
+  },
+  "requires": [
+   {
+    "object": "sales_clean",
+    "columns": [
+     "region",
+     "revenue_cents"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_clean"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "by_region",
+    "op": "aggregate",
+    "params": {
+     "group_by": [
+      "region"
+     ],
+     "aggregations": [
+      {
+       "function": "sum",
+       "column": "revenue_cents",
+       "alias": "revenue_cents_sum"
+      }
+     ],
+     "keep_as": "keep_revenue_by_region"
+    },
+    "position": {
+     "x": 240,
+     "y": 80
+    }
+   },
+   {
+    "id": "state",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 500,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Report from the evidence only: is the model still loaded and how many times has it been loaded (model_loads), which resident objects exist (name the keep_ ones), and how much GPU memory is used of the total."
+    },
+    "position": {
+     "x": 730,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "by_region",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "by_region",
+    "target": "state",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "state",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "persist",
+  "id": "keep-ticket-classifier",
+  "title": "Keep a trained classifier in VRAM",
+  "summary": "Trains the cuML ticket classifier and keeps it resident as keep_category_classifier, then reports that model and objects are still in memory.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/drag-n-drop",
+   "idea": "Nodes placed from a palette."
+  },
+  "requires": [
+   {
+    "object": "sales_clean",
+    "columns": [
+     "text",
+     "category"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_clean"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "train",
+    "op": "gpu_train_classifier",
+    "params": {
+     "text_column": "text",
+     "label_column": "category",
+     "keep_as": "keep_category_classifier"
+    },
+    "position": {
+     "x": 250,
+     "y": 80
+    }
+   },
+   {
+    "id": "state",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 520,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Report from the evidence only: is the model still loaded and how many times has it been loaded (model_loads), which resident objects exist (name the keep_ ones), and how much GPU memory is used of the total."
+    },
+    "position": {
+     "x": 750,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "train",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "train",
+    "target": "state",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "state",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "persist",
+  "id": "model-stays-loaded",
+  "title": "Confirm the Qwen model and data stay loaded",
+  "summary": "Reads the session's residency (model, load count, objects, GPU memory) and has Qwen report it. Run it twice: the load count and session id must not change.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/usesvelteflow",
+   "idea": "Reading state through hooks instead of recomputing."
+  },
+  "requires": [],
+  "nodes": [
+   {
+    "id": "state",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Report from the evidence only: is the model still loaded and how many times has it been loaded (model_loads), which resident objects exist (name the keep_ ones), and how much GPU memory is used of the total. Also state the session_id so two runs can be compared."
+    },
+    "position": {
+     "x": 260,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "state",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "quality-before-after",
+  "title": "Quality before and after de-duplication",
+  "summary": "Profiles the raw table, removes duplicates and profiles again, so Qwen can compare the two measured profiles.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/subflows",
+   "idea": "Grouping related steps into stages."
+  },
+  "requires": [
+   {
+    "object": "sales_raw",
+    "columns": [
+     "ticket_id",
+     "region",
+     "revenue_cents"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_raw"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "before",
+    "op": "profile",
+    "params": {},
+    "position": {
+     "x": 220,
+     "y": 80
+    }
+   },
+   {
+    "id": "dedupe",
+    "op": "dedupe_exact",
+    "params": {},
+    "position": {
+     "x": 440,
+     "y": 80
+    }
+   },
+   {
+    "id": "after",
+    "op": "profile",
+    "params": {},
+    "position": {
+     "x": 660,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Compare the profile before and after de-duplication: row counts, duplicate rows, missing values. What changed and what did not?"
+    },
+    "position": {
+     "x": 880,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "before",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "before",
+    "target": "dedupe",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "dedupe",
+    "target": "after",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "after",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "region-dimension-peek",
+  "title": "Peek at the region dimension",
+  "summary": "Reads a bounded sample of the small regions table and has Qwen describe what the dimension contains.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/interaction",
+   "idea": "Select a node, inspect its settings, change them."
+  },
+  "requires": [
+   {
+    "object": "regions_dim",
+    "columns": [
+     "region",
+     "territory"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "regions_dim"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "peek",
+    "op": "sample",
+    "params": {
+     "n": 5
+    },
+    "position": {
+     "x": 230,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Describe this dimension table: which regions exist and which territory each belongs to."
+    },
+    "position": {
+     "x": 470,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "peek",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "peek",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "persist",
+  "id": "reuse-kept-revenue",
+  "title": "Reuse the kept revenue table without recomputing",
+  "summary": "Reads the resident keep_revenue_by_region table directly (no aggregation runs) and has Qwen describe it. Run 'Keep revenue by region' first.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/interaction",
+   "idea": "Select a node and inspect it."
+  },
+  "requires": [
+   {
+    "object": "keep_revenue_by_region",
+    "columns": [
+     "region"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "keep_revenue_by_region"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "peek",
+    "op": "sample",
+    "params": {
+     "n": 10
+    },
+    "position": {
+     "x": 250,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Rank the regions by the revenue column and say which is first. State that this table was already resident and was not recomputed."
+    },
+    "position": {
+     "x": 500,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "peek",
+    "source_port": "out",
+    "target_port": "in"
+   },
+   {
+    "source": "peek",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "revenue-by-region",
+  "title": "Revenue by region, narrated",
+  "summary": "Aggregates revenue_cents by region with a cuDF group-by and asks Qwen to rank the regions from the measured table.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/customnode",
+   "idea": "Custom node types with typed handles and labelled edges."
+  },
+  "requires": [
+   {
+    "object": "sales_clean",
+    "columns": [
+     "region",
+     "revenue_cents"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_clean"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "by_region",
+    "op": "aggregate",
+    "params": {
+     "group_by": [
+      "region"
+     ],
+     "aggregations": [
+      {
+       "function": "sum",
+       "column": "revenue_cents",
+       "alias": "revenue_cents_sum"
+      }
+     ]
+    },
+    "position": {
+     "x": 260,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Rank the regions by total revenue_cents. Which region is first, with what total, and which is last?"
+    },
+    "position": {
+     "x": 540,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "by_region",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "table"
+   },
+   {
+    "source": "by_region",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "grouped"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "analyze",
+  "id": "ticket-category-classifier",
+  "title": "Train a ticket classifier, explain its accuracy",
+  "summary": "Trains a TF-IDF and logistic-regression classifier on the GPU (cuML) from ticket text and category, then Qwen explains the held-out accuracy against the majority baseline.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/drag-n-drop",
+   "idea": "Nodes dragged from a palette onto the canvas."
+  },
+  "requires": [
+   {
+    "object": "sales_clean",
+    "columns": [
+     "text",
+     "category"
+    ]
+   }
+  ],
+  "nodes": [
+   {
+    "id": "load",
+    "op": "load",
+    "params": {
+     "dataset": "sales_clean"
+    },
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "train",
+    "op": "gpu_train_classifier",
+    "params": {
+     "text_column": "text",
+     "label_column": "category"
+    },
+    "position": {
+     "x": 260,
+     "y": 80
+    }
+   },
+   {
+    "id": "explain",
+    "op": "qwen_narrate",
+    "params": {
+     "instruction": "Report the classifier's test accuracy and the majority-class baseline. Is the accuracy meaningful? The text is templated synthetic data."
+    },
+    "position": {
+     "x": 560,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "load",
+    "target": "train",
+    "source_port": "out",
+    "target_port": "in",
+    "label": "text + label"
+   },
+   {
+    "source": "train",
+    "target": "explain",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ },
+ {
+  "schema": "atalla.studio-workflow/1",
+  "category": "release",
+  "id": "unload-qwen-model",
+  "title": "Unload the Qwen model from VRAM",
+  "summary": "Unloads the resident model and reports GPU memory before and after. The assistant stops until you reload the model in the notebook. Resident data stays.",
+  "pattern": {
+   "xyflow": "examples/svelte/src/routes/examples/unmount",
+   "idea": "Removing a heavy component and verifying it is gone."
+  },
+  "requires": [],
+  "nodes": [
+   {
+    "id": "before",
+    "op": "gpu_residency",
+    "params": {},
+    "position": {
+     "x": 0,
+     "y": 80
+    }
+   },
+   {
+    "id": "unload",
+    "op": "qwen_unload",
+    "params": {},
+    "position": {
+     "x": 250,
+     "y": 80
+    }
+   }
+  ],
+  "edges": [
+   {
+    "source": "before",
+    "target": "unload",
+    "source_port": "out",
+    "target_port": "in"
+   }
+  ]
+ }
+]

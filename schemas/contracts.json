@@ -255,9 +255,29 @@
       "null"
      ]
     },
+    "evidence_items": {
+     "minimum": 0,
+     "type": "integer"
+    },
     "execution_id": {
      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
      "type": "string"
+    },
+    "narration": {
+     "anyOf": [
+      {
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "objects": {
+     "items": {
+      "$ref": "#/definitions/ObjectRefLite"
+     },
+     "type": "array"
     },
     "run_id": {
      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
@@ -310,7 +330,7 @@
     },
     "outputs": {
      "items": {
-      "$ref": "#/definitions/ObjectRef"
+      "$ref": "#/definitions/ObjectRefLite"
      },
      "type": "array"
     },
@@ -407,6 +427,45 @@
     "lineage",
     "name",
     "rows",
+    "version"
+   ],
+   "type": "object"
+  },
+  "ObjectRefLite": {
+   "additionalProperties": true,
+   "properties": {
+    "bytes": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "id": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "kind": {
+     "enum": [
+      "frame",
+      "classifier",
+      "index"
+     ]
+    },
+    "name": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "rows": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "version": {
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "name",
     "version"
    ],
    "type": "object"

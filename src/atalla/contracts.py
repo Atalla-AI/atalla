@@ -35,6 +35,9 @@ def definitions() -> dict[str, dict]:
         "rows": {"type": "integer", "minimum": 0}, "bytes": {"type": "integer", "minimum": 0}, "version": {"type": "integer", "minimum": 1},
         "columns": {"type": "object", "additionalProperties": {"type": "string"}}, "info": {"type": "object"},
         "lineage": {"type": "array", "items": _obj({"op": {"type": "string"}, "parents": {"type": "array", "items": {"type": "string"}}})}})
+    d["ObjectRefLite"] = _obj({"id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}, "version": {"type": "integer", "minimum": 1},
+                               "kind": {"enum": ["frame", "classifier", "index"]}, "rows": {"type": "integer", "minimum": 0}, "bytes": {"type": "integer", "minimum": 0}},
+                              ["id", "name", "version", "kind"])
     d["Capabilities"] = _obj({"sdk": {"type": "string"}, "protocol": {"type": "array", "items": {"type": "string"}}, "methods": {"type": "array", "items": {"type": "string"}},
                               "model": {"type": ["object", "null"]}, "sync_modes": {"type": "array", "items": {"enum": ["local", "browser_mirror"]}}}, ["sdk"])
     d["WorkflowNode"] = _obj({"id": {"type": "string", "pattern": r"^[a-z][a-z0-9_]{0,40}$"}, "op": {"type": "string", "minLength": 1, "maxLength": 40},
@@ -51,11 +54,13 @@ def definitions() -> dict[str, dict]:
         "edges": {"type": "array", "items": ref("WorkflowEdge"), "minItems": 1, "maxItems": 40}},
         ["schema", "id", "title", "summary", "pattern", "requires", "nodes", "edges"])
     d["ExecutionStep"] = _obj({"node": {"type": "string"}, "op": {"type": "string"}, "state": {"enum": ["pending", "running", "done", "failed", "skipped", "cancelled"]},
-                               "seconds": {"type": "number", "minimum": 0}, "detail": {"type": "string", "maxLength": 500}, "outputs": {"type": "array", "items": ref("ObjectRef")}},
+                               "seconds": {"type": "number", "minimum": 0}, "detail": {"type": "string", "maxLength": 500}, "outputs": {"type": "array", "items": ref("ObjectRefLite")}},
                               ["node", "op", "state"])
     d["ExecutionStatus"] = _obj({"schema": {"const": "atalla.execution/1"}, "execution_id": ID64, "run_id": ID64, "workflow_id": {"type": "string"},
                                  "state": {"enum": ["queued", "running", "succeeded", "failed", "cancelled"]}, "steps": {"type": "array", "items": ref("ExecutionStep")},
-                                 "error": {"type": ["string", "null"]}}, ["schema", "execution_id", "run_id", "workflow_id", "state", "steps"])
+                                 "error": {"type": ["string", "null"]}, "objects": {"type": "array", "items": ref("ObjectRefLite")},
+                                 "narration": {"anyOf": [{"type": "object"}, {"type": "null"}]}, "evidence_items": {"type": "integer", "minimum": 0}},
+                                ["schema", "execution_id", "run_id", "workflow_id", "state", "steps"])
     d["RunSummary"] = _obj({
         "run_id": ID64, "project": ID64, "name": {"type": "string", "maxLength": 200}, "status": {"enum": ["RUNNING", "FINISHED", "FAILED", "INTERRUPTED"]},
         "created": TS, "finished": {"anyOf": [TS, {"type": "null"}]}, "sdk": {"anyOf": [{"type": "string", "maxLength": 40}, {"type": "null"}]},
