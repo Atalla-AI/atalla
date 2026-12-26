@@ -1,0 +1,77 @@
+"""The generated contract file is current, and what the SDK really emits conforms to it (so Studio's generated validators accept real answers)."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+import atalla
+from atalla import contracts
+from atalla.inference import transport
+from atalla.tracking import sync
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def validator(name):
+    document = contracts.document()
+    return jsonschema.Draft7Validator({"$ref": f"#/definitions/{name}", "definitions": document["definitions"]})
+
+
+def test_committed_file_is_generated_from_python():
+    assert (ROOT / "schemas" / "contracts.json").read_text() == contracts.render()
+    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "generate_contracts.py"), "--check"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout
+
+
+def test_real_tracking_outputs_conform(tmp_path, monkeypatch):
+    monkeypatch.setenv("ATALLA_RUNS_DIR", str(tmp_path))
+    run = atalla.init("p", id="c1", mode="online")
+    run.log({"revenue_cents": 2**60}, step=1)
+    run._emit("operation", {"method": "aggregate", "ok": True, "seconds": 0.1, "inputs": [{"id": "h"}], "outputs": [{"id": "h2", "name": "k", "version": 1, "kind": "frame", "rows": 2**58}]})
+    run.log_table("t", ["a"], [[1]])
+    run.finish()
+    validator("RunList").validate(sync.list_runs(tmp_path))
+    batch = sync.read_batch(tmp_path, "p", "c1")
+    validator("RunBatch").validate(batch)
+    for event in batch["events"]:
+        validator("RunEvent").validate(event)
+    validator("AckReply").validate(sync.acknowledge(tmp_path, "p", "c1", 3))
+    assert batch["events"][0]["data"]["revenue_cents"] == {"$int64": str(2**60)}
+
+
+def test_contract_rejects_malformed_tracking_payloads():
+    assert list(validator("RunEvent").iter_errors({"seq": 0}))
+    assert list(validator("RunEvent").iter_errors({"seq": 1, "event_id": "e", "kind": "k", "ts": "t", "sha256": "xyz", "projection": "atalla.projection/2", "data": None}))
+    assert list(validator("WireInt").iter_errors({"$int64": "12x"}))
+    assert not list(validator("WireInt").iter_errors({"$int64": "-9223372036854775808"}))
+
+
+def test_chat_frames_conform():
+    def payload(raw: bytes):
+        event, data = raw.decode().strip().split("\n")
+        return event.split(": ", 1)[1], json.loads(data.split(": ", 1)[1])
+    names = {"status": "ChatStatusEvent", "delta": "ChatDeltaEvent", "proposal": "ChatProposalEvent", "error": "ChatErrorEvent", "done": "ChatDoneEvent"}
+    samples = [("status", {"state": "GENERATING", "request_id": "r", "provenance": "UNVERIFIED", "backend": "vllm"}), ("delta", {"request_id": "r", "index": 0, "text": "hi", "provenance": "UNVERIFIED"}),
+               ("proposal", {"request_id": "r", "proposal": {"a": 1}, "provenance": "UNVERIFIED"}), ("error", {"request_id": "r", "code": "ENGINE_UNAVAILABLE", "message": "x"}),
+               ("done", {"request_id": "r", "finish": "stop", "tokens": None, "chunks": 3, "provenance": "UNVERIFIED"})]
+    for seq, (event, data) in enumerate(samples):
+        name, body = payload(transport.frame(event, seq, **data))
+        validator(names[name]).validate(body)
+
+
+def test_workflow_contract_accepts_the_shipped_samples():
+    samples = json.loads((ROOT.parent / "atalla-studio" / "src" / "lib" / "generated" / "workflows.json").read_text()) if (ROOT.parent / "atalla-studio").exists() else []
+    if not samples:
+        pytest.skip("Studio checkout not present")
+    assert len(samples) >= 19
+    for workflow in samples:
+        validator("Workflow").validate(workflow)
+
+
+def test_operations_come_from_the_registry_export():
+    from atalla.core.registry import OPERATIONS
+    exported = json.loads((ROOT / "schemas" / "operations.json").read_text())["operations"]
+    assert sorted(o["name"] for o in exported) == sorted(OPERATIONS)
