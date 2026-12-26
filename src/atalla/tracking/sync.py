@@ -127,6 +127,8 @@ def project_event(event: dict) -> dict:
             refs = (data or {}).get(key)
             if isinstance(refs, list):
                 out[key] = [_pick(r, ("id", "name", "version", "kind", "rows")) for r in refs[:8] if isinstance(r, dict)]
+    elif kind == "step":
+        out = _pick(data, ("node", "op", "state", "seconds", "workflow"))
     elif kind == "pipeline" and isinstance(data, dict):
         out = _pick(data, ("original_rows", "final_rows", "duplicates_removed", "rejected_total", "review_required", "pipeline_id", "pii_candidates"))
         out["steps"] = [_pick(s, ("node_id", "op", "backend", "rows_in", "rows_out", "rejected", "seconds", "duplicates")) for s in (data.get("steps") or [])[:50] if isinstance(s, dict)]
