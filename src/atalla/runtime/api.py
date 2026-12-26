@@ -252,6 +252,34 @@ class Runtime:
     def get_runs(self, query):
         return self.workspace.runs()
 
+    def _runs_root(self):
+        from ..tracking import sync
+        return sync.runs_root(online=True)
+
+    def get_tracking_runs(self, query):
+        from ..tracking import sync
+        return sync.list_runs(self._runs_root())
+
+    def get_tracking_events(self, query):
+        from ..tracking import sync
+        try:
+            return sync.read_batch(self._runs_root(), query.get("project", ""), query.get("run", ""), int(query.get("after", "0")), int(query.get("limit", "200")))
+        except ValueError:
+            raise ChatHttpError(400, "after and limit must be integers") from None
+        except LookupError as error:
+            raise ChatHttpError(404, str(error)) from None
+        except PermissionError as error:
+            raise ChatHttpError(403, str(error)) from None
+
+    def post_tracking_ack(self, body):
+        from ..tracking import sync
+        try:
+            return sync.acknowledge(self._runs_root(), str(body.get("project", "")), str(body.get("run", "")), body.get("seq"))
+        except LookupError as error:
+            raise ChatHttpError(404, str(error)) from None
+        except PermissionError as error:
+            raise ChatHttpError(403, str(error)) from None
+
     def get_report(self, query):
         return self.workspace.report(query["run"])
 
