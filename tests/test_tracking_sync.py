@@ -1,0 +1,177 @@
+import json
+import threading
+
+import pytest
+
+import atalla
+from atalla.runtime.cloud_worker import allowed
+from atalla.session.client import DataApi
+from atalla.tracking import record, sync
+from atalla.tracking.errors import TrackingError
+from atalla.tracking.run import _ACTIVE
+
+
+@pytest.fixture(autouse=True)
+def runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("ATALLA_RUNS_DIR", str(tmp_path))
+    _ACTIVE.clear()
+    yield tmp_path
+    _ACTIVE.clear()
+
+
+def test_offline_default_is_unchanged_and_not_shared(runs):
+    run = atalla.init("p", id="off", directory=str(runs))
+    run.log({"x": 1}, step=1)
+    assert run.status()["sync_state"] == "LOCAL_ONLY" and run.status()["sync_mode"] == "local"
+    assert sync.list_runs(runs)["runs"] == []
+    with pytest.raises(PermissionError):
+        sync.read_batch(runs, "p", "off")
+    with pytest.raises(PermissionError):
+        sync.acknowledge(runs, "p", "off", 1)
+
+
+def test_unknown_mode_is_refused():
+    with pytest.raises(TrackingError):
+        atalla.init("p", mode="sync-everything")
+
+
+def test_online_run_is_listed_pending_without_a_url_until_acked(runs):
+    run = atalla.init("p", id="on", mode="online")
+    run.log({"loss": 0.5}, step=1)
+    listed = sync.list_runs(runs)["runs"][0]
+    assert listed["run_id"] == "on" and listed["sync_state"] == "PENDING" and listed["events"] == 1
+    assert run.url.endswith("/app/runs")          # no deep link before an acknowledgement
+    sync.acknowledge(runs, "p", "on", 1)
+    assert run.url.endswith("/app/runs/on")
+    assert run.status()["sync_state"] == "PENDING"   # still running: not complete
+    run.finish()
+    assert run.status()["sync_state"] == "SYNCED"
+
+
+def test_projection_never_carries_rows_paths_prompts_or_reports(runs, tmp_path):
+    run = atalla.init("p", id="pr", mode="online")
+    run.log_table("secret_table", ["name", "ssn"], [["ann", "123-45-6789"], ["bo", "987-65-4321"]])
+    run.log_report({"narrative": "customer ann said hello"})
+    artifact = tmp_path / "model.bin"
+    artifact.write_bytes(b"abc")
+    run.log_artifact(str(artifact), "weights")
+    run._emit("mystery", {"prompt": "tell me secrets"})
+    batch = sync.read_batch(runs, "p", "pr")
+    text = json.dumps(batch)
+    for leaked in ("123-45-6789", "ann", "hello", "model.bin", "tell me secrets", "987-65"):
+        assert leaked not in text, leaked
+    kinds = [e["kind"] for e in batch["events"]]
+    assert kinds == ["table", "report", "artifact", "mystery"]          # nothing is dropped, so seq stays contiguous
+    assert [e["seq"] for e in batch["events"]] == [1, 2, 3, 4]
+    assert batch["events"][0]["data"] == {"name": "secret_table", "columns": 2, "row_count": 2}
+    assert batch["events"][1]["data"] is None and batch["events"][3]["data"] is None
+
+
+def test_cursor_is_contiguous_and_bounded(runs):
+    run = atalla.init("p", id="cur", mode="online")
+    for i in range(5):
+        run.log({"v": i}, step=i)
+    first = sync.read_batch(runs, "p", "cur", after=0, limit=2)
+    assert [e["seq"] for e in first["events"]] == [1, 2] and first["next"] == 2 and first["more"] is True
+    second = sync.read_batch(runs, "p", "cur", after=first["next"], limit=2)
+    assert [e["seq"] for e in second["events"]] == [3, 4]
+    last = sync.read_batch(runs, "p", "cur", after=4, limit=999)
+    assert [e["seq"] for e in last["events"]] == [5] and last["more"] is False
+    assert sync.read_batch(runs, "p", "cur", after=5)["events"] == []
+    with pytest.raises(TrackingError):
+        sync.read_batch(runs, "p", "cur", after=-1)
+
+
+def test_acknowledgement_is_monotonic_and_cannot_pass_the_journal(runs):
+    run = atalla.init("p", id="ack", mode="online")
+    run.log({"v": 1}, step=1); run.log({"v": 2}, step=2)
+    assert sync.acknowledge(runs, "p", "ack", 2)["acked_seq"] == 2
+    assert sync.acknowledge(runs, "p", "ack", 1)["acked_seq"] == 2     # never goes backwards
+    with pytest.raises(TrackingError):
+        sync.acknowledge(runs, "p", "ack", 3)
+    oct_mode = (runs / "p" / "ack" / "sync.json").stat().st_mode & 0o777
+    assert oct_mode == 0o600
+
+
+@pytest.mark.parametrize("project,run", [("..", "x"), ("p", ".."), ("p/../q", "x"), ("p", "a/b"), ("", "x"), ("p", "x" * 80), ("/etc", "passwd")])
+def test_no_path_traversal(runs, project, run):
+    with pytest.raises((TrackingError, LookupError)):
+        sync.read_batch(runs, project, run)
+
+
+def test_symlinked_run_directory_is_refused(runs, tmp_path):
+    atalla.init("p", id="real", mode="online").log({"v": 1}, step=1)
+    (runs / "p" / "link").symlink_to(runs / "p" / "real")
+    with pytest.raises(LookupError):
+        sync.read_batch(runs, "p", "link")
+    assert [r["run_id"] for r in sync.list_runs(runs)["runs"]] == ["real"]
+
+
+def test_damaged_journal_serves_only_its_valid_prefix(runs):
+    run = atalla.init("p", id="bad", mode="online")
+    run.log({"v": 1}, step=1); run.log({"v": 2}, step=2)
+    path = runs / "p" / "bad" / "events.jsonl"
+    path.write_bytes(path.read_bytes() + b'{"e": {"seq": 3, "oops"')
+    batch = sync.read_batch(runs, "p", "bad")
+    assert [e["seq"] for e in batch["events"]] == [1, 2] and batch["journal_ok"] is False and "damaged" in batch["journal_problem"]
+
+
+def test_reads_do_not_create_files(runs):
+    before = sorted(p.name for p in runs.rglob("*"))
+    sync.list_runs(runs)
+    with pytest.raises(LookupError):
+        sync.read_batch(runs, "p", "missing")
+    assert sorted(p.name for p in runs.rglob("*")) == before
+
+
+def test_two_threads_appending_keep_the_journal_contiguous(runs):
+    run = atalla.init("p", id="mt", mode="online")
+    other = atalla.init("p", id="mt", mode="online", resume="allow")
+    def work(r):
+        for i in range(25):
+            r.log({"v": i})
+    threads = [threading.Thread(target=work, args=(r,)) for r in (run, other)]
+    [t.start() for t in threads]; [t.join() for t in threads]
+    batch = sync.read_batch(runs, "p", "mt", limit=200)
+    assert [e["seq"] for e in batch["events"]] == list(range(1, 51)) and batch["journal_ok"]
+
+
+class FakeSession:
+    def __init__(self):
+        self.fail = False
+    def _request(self, kind, body):
+        if self.fail:
+            raise RuntimeError("boom")
+        assert kind == "data"
+        return {"object": {"id": "h9", "name": "keep_x", "version": 2, "kind": "frame", "rows": 5, "columns": {}, "bytes": 10, "lineage": [], "info": {}}, "rows": [{"region": "south", "secret_col_sum": 1}]}
+
+
+def test_session_operations_are_recorded_automatically_without_parameters(runs):
+    client = DataApi(FakeSession())
+    client.aggregate("h1", group_by=["region"], metrics={"revenue_cents": ["sum"]}, name="keep_x")   # no run: records nothing
+    run = atalla.init("p", id="auto", mode="online")
+    client.aggregate("h1", group_by=["region"], metrics={"secret_col": ["sum"]}, name="keep_x")
+    client._session.fail = True
+    with pytest.raises(RuntimeError):
+        client.filter("h1", "ssn", "==", "123-45-6789")
+    batch = sync.read_batch(runs, "p", "auto")
+    events = [e for e in batch["events"] if e["kind"] == "operation"]
+    assert [e["data"]["method"] for e in events] == ["aggregate", "filter"]
+    assert events[0]["data"]["outputs"] == [{"id": "h9", "name": "keep_x", "version": 2, "kind": "frame", "rows": 5}]
+    assert events[0]["data"]["inputs"] == [{"id": "h1"}] and events[1]["data"]["ok"] is False and events[1]["data"]["error_code"] == "RuntimeError"
+    assert "123-45-6789" not in json.dumps(batch) and "secret_col" not in json.dumps(batch)
+    run.finish()
+    client._session.fail = False
+    client.aggregate("h1")                                  # finished run: no more events
+    assert sync.read_batch(runs, "p", "auto")["last_seq"] == len(events)
+
+
+def test_offline_run_records_nothing_automatically(runs):
+    run = atalla.init("p", id="offrun", directory=str(runs))
+    DataApi(FakeSession()).aggregate("h1")
+    assert run.status()["events"] == 0
+
+
+def test_routes_are_allowlisted_for_the_cloud_worker():
+    assert allowed("GET", "tracking/runs") and allowed("GET", "tracking/events?run=a&project=b&after=0") and allowed("POST", "tracking/ack")
+    assert not allowed("GET", "tracking/ack") and not allowed("POST", "tracking/runs") and not allowed("GET", "tracking/file")

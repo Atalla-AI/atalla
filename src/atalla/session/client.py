@@ -79,7 +79,18 @@ class DataApi:
         self._session = session
 
     def _call(self, method: str, **params) -> dict:
-        return self._session._request("data", {"method": method, "params": {k: v for k, v in params.items() if v is not None}})
+        import time
+
+        from ..tracking import record
+
+        started = time.monotonic()
+        try:
+            answer = self._session._request("data", {"method": method, "params": {k: v for k, v in params.items() if v is not None}})
+        except Exception as error:
+            record.operation(method, params, None, time.monotonic() - started, error)
+            raise
+        record.operation(method, params, answer, time.monotonic() - started, None)
+        return answer
 
     def _ref(self, method: str, **params) -> ObjectRef:
         answer = self._call(method, **params)

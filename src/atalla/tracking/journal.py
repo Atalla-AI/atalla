@@ -14,6 +14,26 @@ from .errors import JournalCorrupt, PayloadTooLarge, RunConflict
 from .validation import MAX_EVENTS, canonical, check_event_size, digest
 
 
+def read_events(path) -> tuple[list[dict], str | None]:
+    """Validated events of a journal without creating or locking anything. Returns (events, corruption message or None)."""
+    events: list[dict] = []
+    try:
+        handle = open(path, "rb")
+    except OSError:
+        return events, None
+    with handle:
+        for number, raw in enumerate(handle, 1):
+            try:
+                item = json.loads(raw)
+                event, sha = item["e"], item["sha256"]
+                if digest(event) != sha or event["seq"] != len(events) + 1:
+                    raise ValueError("checksum or sequence")
+            except (ValueError, KeyError, TypeError):
+                return events, f"journal line {number} is damaged or truncated; {len(events)} valid event(s) before it were kept"
+            events.append(event)
+    return events, None
+
+
 class Journal:
     def __init__(self, path: Path):
         self.path = Path(path)

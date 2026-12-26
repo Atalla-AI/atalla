@@ -22,6 +22,16 @@ STUDIO_IMPORT = "https://atalla-ai-studio.web.app/app/runs"
 INFERENCE_KEYS = {"model_id", "revision", "engine", "ttft_s", "tokens_per_s", "input_tokens", "output_tokens", "wall_s", "stop_reason",
                   "provenance", "label"}
 LABELS = {"measured", "synthetic", "unverified"}
+SYNC_MODES = ("local", "browser_mirror")
+_ACTIVE: list = []   # online runs of this process, newest last; never touched by offline runs
+
+
+def active_run():
+    """The newest unfinished online run of this process, or None. SDK operations record into it automatically."""
+    for run in reversed(_ACTIVE):
+        if run._manifest.get("status") == "RUNNING":
+            return run
+    return None
 
 
 def _now() -> str:
@@ -29,7 +39,7 @@ def _now() -> str:
 
 
 class Run:
-    def __init__(self, project: str, name: str, run_id: str, config: dict, tags: list, directory: Path, resume: str):
+    def __init__(self, project: str, name: str, run_id: str, config: dict, tags: list, directory: Path, resume: str, sync_mode: str = "local"):
         self.project, self.name, self.id = project, name, run_id
         self.directory = directory
         self._manifest_path = directory / "run.json"
@@ -45,9 +55,11 @@ class Run:
             if resume == "must":
                 raise RunConflict(f"run {run_id!r} does not exist; nothing to resume")
             self._manifest = {"schema": RUN_SCHEMA, "run_id": run_id, "project": project, "name": name, "config": config, "tags": tags,
-                              "status": "RUNNING", "sync_state": "LOCAL_ONLY", "created": _now(), "sdk": __version__}
+                              "status": "RUNNING", "sync_state": "LOCAL_ONLY" if sync_mode == "local" else "PENDING", "sync_mode": sync_mode, "created": _now(), "sdk": __version__}
             self._write_manifest()
         self._t0 = time.monotonic()
+        if self._manifest.get("sync_mode") == "browser_mirror" and self._manifest.get("status") == "RUNNING":
+            _ACTIVE.append(self)
 
     # -- manifest -----------------------------------------------------------------------------------------------------------
     def _read_manifest(self) -> dict | None:
@@ -69,6 +81,10 @@ class Run:
 
     @property
     def url(self) -> str:
+        if self._manifest.get("sync_mode") == "browser_mirror":
+            from . import sync
+            if sync.read_ack(self.directory) > 0:   # a link only once Studio has acknowledged a durable record
+                return f"{STUDIO_IMPORT}/{self.id}"
         return STUDIO_IMPORT   # recorded runs are imported by the owner; there is no per-run URL until then
 
     # -- recording ----------------------------------------------------------------------------------------------------------
@@ -158,6 +174,8 @@ class Run:
         if self.state == "RUNNING":
             self._manifest.update(status=status, finished=_now())
             self._write_manifest()
+            if self in _ACTIVE:
+                _ACTIVE.remove(self)
         return self.status()
 
     def summary(self) -> dict:
@@ -169,8 +187,11 @@ class Run:
         return {key: {"latest": v[-1], "min": min(v), "max": max(v), "count": len(v)} for key, v in series.items()}
 
     def status(self) -> dict:
+        from . import sync
         self._journal._load()
-        return {"run_id": self.id, "project": self.project, "state": self.state, "sync_state": self._manifest["sync_state"],
+        self._manifest = self._read_manifest() or self._manifest   # another process may have finished or acknowledged
+        view = sync.sync_view(self.directory, self._manifest, len(self._journal.events))
+        return {"run_id": self.id, "project": self.project, "state": self.state, "sync_state": view["sync_state"], "sync_mode": view["sync_mode"], "acked_seq": view["acked_seq"],
                 "events": len(self._journal.events), "journal_ok": self._journal.corruption is None, "journal_problem": self._journal.corruption,
                 "summary": self.summary()}
 
@@ -190,8 +211,8 @@ class Run:
 
 def init(project: str, name: str | None = None, id: str | None = None, config: dict | None = None, tags: list | None = None,
          mode: str = "offline", resume: str = "allow", directory: str | None = None) -> Run:
-    if mode != "offline":
-        raise TrackingError("only mode='offline' is available; export a bundle and import it in Studio (online sync is not enabled)")
+    if mode not in ("offline", "online"):
+        raise TrackingError("mode must be 'offline' (local journal only) or 'online' (Studio may mirror this run while you are signed in)")
     if resume not in ("allow", "never", "must"):
         raise TrackingError("resume must be 'allow', 'never' or 'must'")
     if not isinstance(project, str) or not ID.match(project):
@@ -199,6 +220,7 @@ def init(project: str, name: str | None = None, id: str | None = None, config: d
     run_id = id or uuid.uuid4().hex[:12]
     if not ID.match(run_id):
         raise TrackingError("id must be 1-64 characters: letters, digits, '.', '_' or '-'")
-    base = Path(directory or os.environ.get("ATALLA_RUNS_DIR") or "atalla-runs")
+    from . import sync
+    base = Path(directory) if directory else sync.runs_root(online=mode == "online")
     return Run(project, scrub_string(name or run_id), run_id, scrub(config or {}), [scrub_string(str(t)) for t in (tags or [])][:20],
-               base / project / run_id, resume)
+               base / project / run_id, resume, sync_mode="browser_mirror" if mode == "online" else "local")
