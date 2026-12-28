@@ -29,6 +29,27 @@
    ],
    "type": "object"
   },
+  "AckRequest": {
+   "additionalProperties": true,
+   "properties": {
+    "project": {
+     "type": "string"
+    },
+    "run": {
+     "type": "string"
+    },
+    "seq": {
+     "minimum": 0,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "project",
+    "run",
+    "seq"
+   ],
+   "type": "object"
+  },
   "Capabilities": {
    "additionalProperties": true,
    "properties": {
@@ -230,6 +251,9 @@
   "ErrorResponse": {
    "additionalProperties": true,
    "properties": {
+    "code": {
+     "type": "string"
+    },
     "error": {
      "maxLength": 500,
      "type": "string"
@@ -239,10 +263,44 @@
       "type": "string"
      },
      "type": "array"
+    },
+    "request_id": {
+     "type": "string"
+    },
+    "retryable": {
+     "type": "boolean"
     }
    },
    "required": [
     "error"
+   ],
+   "type": "object"
+  },
+  "ExecutionCancelRequest": {
+   "additionalProperties": true,
+   "properties": {
+    "id": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "type": "object"
+  },
+  "ExecutionList": {
+   "additionalProperties": true,
+   "properties": {
+    "executions": {
+     "items": {
+      "$ref": "#/definitions/ExecutionStatus"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "executions"
    ],
    "type": "object"
   },
@@ -353,6 +411,32 @@
     "node",
     "op",
     "state"
+   ],
+   "type": "object"
+  },
+  "HealthReply": {
+   "additionalProperties": true,
+   "properties": {
+    "gpu_bridge": {
+     "type": "boolean"
+    },
+    "mode": {
+     "type": "string"
+    },
+    "protocol": {
+     "type": "integer"
+    },
+    "status": {
+     "const": "ok"
+    },
+    "version": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "protocol",
+    "status",
+    "version"
    ],
    "type": "object"
   },
@@ -915,6 +999,119 @@
     "op",
     "params",
     "position"
+   ],
+   "type": "object"
+  },
+  "WorkflowPlan": {
+   "additionalProperties": true,
+   "properties": {
+    "digest": {
+     "pattern": "^[0-9a-f]{64}$",
+     "type": "string"
+    },
+    "expires_at": {
+     "type": "number"
+    },
+    "model": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "objects": {
+     "items": {
+      "additionalProperties": true,
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "version": {
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "version"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "session_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "token": {
+     "type": "string"
+    },
+    "workflow": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "digest",
+    "expires_at",
+    "objects",
+    "token"
+   ],
+   "type": "object"
+  },
+  "WorkflowPlanRequest": {
+   "additionalProperties": true,
+   "properties": {
+    "workflow": {
+     "$ref": "#/definitions/Workflow"
+    }
+   },
+   "required": [
+    "workflow"
+   ],
+   "type": "object"
+  },
+  "WorkflowStartRequest": {
+   "additionalProperties": true,
+   "properties": {
+    "confirmation": {
+     "maxLength": 200,
+     "type": "string"
+    },
+    "key": {
+     "maxLength": 120,
+     "minLength": 1,
+     "type": "string"
+    },
+    "reuse": {
+     "enum": [
+      "new_version",
+      "existing"
+     ]
+    },
+    "track": {
+     "enum": [
+      "online"
+     ]
+    },
+    "workflow": {
+     "$ref": "#/definitions/Workflow"
+    }
+   },
+   "required": [
+    "workflow"
    ],
    "type": "object"
   }

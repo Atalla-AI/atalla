@@ -29,7 +29,9 @@ def definitions() -> dict[str, dict]:
     ref = lambda name: {"$ref": f"#/definitions/{name}"}   # noqa: E731
     d: dict[str, dict] = {}
     d["WireInt"] = {"type": "object", "properties": {"$int64": {"type": "string", "pattern": r"^-?[0-9]+$"}}, "required": ["$int64"], "additionalProperties": False}
-    d["ErrorResponse"] = _obj({"error": {"type": "string", "maxLength": 500}, "problems": {"type": "array", "items": {"type": "string"}}}, ["error"])
+    d["ErrorResponse"] = _obj({"error": {"type": "string", "maxLength": 500}, "problems": {"type": "array", "items": {"type": "string"}},
+                               "code": {"type": "string"}, "request_id": {"type": "string"}, "retryable": {"type": "boolean"}}, ["error"])   # code/request_id/retryable: ASGI backend only
+    d["HealthReply"] = _obj({"status": {"const": "ok"}, "version": {"type": "string"}, "mode": {"type": "string"}, "protocol": {"type": "integer"}, "gpu_bridge": {"type": "boolean"}}, ["status", "version", "protocol"])
     d["ObjectRef"] = _obj({
         "id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}, "kind": {"enum": ["frame", "classifier", "index"]},
         "rows": {"type": "integer", "minimum": 0}, "bytes": {"type": "integer", "minimum": 0}, "version": {"type": "integer", "minimum": 1},
@@ -83,6 +85,16 @@ def definitions() -> dict[str, dict]:
                          ["run_id", "acked_seq", "last_seq"])
     # SSE: the event NAME is on the `event:` line; the data line is one of these payloads (see inference/transport.py `frame`).
     stream = {"schema": {"const": "atalla.chat-event/1"}, "seq": {"type": "integer", "minimum": 0}, "request_id": {"type": "string"}, "provenance": {"type": "string"}}
+    d["WorkflowStartRequest"] = _obj({"workflow": ref("Workflow"), "key": {"type": "string", "minLength": 1, "maxLength": 120}, "confirmation": {"type": "string", "maxLength": 200},
+                                      "track": {"enum": ["online"]}, "reuse": {"enum": ["new_version", "existing"]}}, ["workflow"])
+    d["WorkflowPlanRequest"] = _obj({"workflow": ref("Workflow")}, ["workflow"])
+    d["WorkflowPlan"] = _obj({"token": {"type": "string"}, "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "expires_at": {"type": "number"}, "workflow": {"type": "string"},
+                              "session_id": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "model": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                              "objects": {"type": "array", "items": _obj({"id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "integer", "minimum": 1}}, ["id", "name", "version"])}},
+                             ["token", "digest", "expires_at", "objects"])
+    d["ExecutionCancelRequest"] = _obj({"id": {"type": "string", "minLength": 1}}, ["id"])
+    d["ExecutionList"] = _obj({"executions": {"type": "array", "items": ref("ExecutionStatus")}}, ["executions"])
+    d["AckRequest"] = _obj({"project": {"type": "string"}, "run": {"type": "string"}, "seq": {"type": "integer", "minimum": 0}}, ["project", "run", "seq"])
     d["ChatStatusEvent"] = _obj({**stream, "state": {"type": "string"}, "backend": {"type": "string"}}, ["schema", "seq", "state"])
     d["ChatDeltaEvent"] = _obj({**stream, "index": {"type": "integer", "minimum": 0}, "text": {"type": "string"}}, ["schema", "seq", "text"])
     d["ChatProposalEvent"] = _obj({**stream, "proposal": {"type": "object"}}, ["schema", "seq", "proposal"])
@@ -102,3 +114,67 @@ def render() -> str:
 
 def digest() -> str:
     return hashlib.sha256(render().encode()).hexdigest()
+
+
+# -- route table -> OpenAPI ---------------------------------------------------------------------------------------------------------------
+# (method, path) -> (request definition, response definition, remote policy). Paths are the wire names the runtime serves under /api/. A route with no definition is
+# listed as untyped (honest coverage; tests/test_runtime_openapi.py proves the table lists exactly the Runtime's handlers and the relay's allowlist).
+# remote: "open" = allowed over the relay, "excluded" = never over the relay, "confirmed" = destructive shapes are refused over the relay (see cloud_worker.refused).
+ROUTES: dict[tuple[str, str], tuple[str | None, str | None, str]] = {
+    ("GET", "health"): (None, "HealthReply", "open"), ("GET", "capabilities"): (None, None, "open"), ("GET", "operations"): (None, None, "open"),
+    ("GET", "datasets"): (None, None, "open"), ("GET", "datasets/preview"): (None, None, "open"), ("GET", "datasets/profile"): (None, None, "open"),
+    ("POST", "datasets/upload"): (None, None, "open"), ("POST", "datasets/delete"): (None, None, "open"),
+    ("GET", "quality"): (None, None, "open"), ("GET", "projects"): (None, None, "open"), ("POST", "projects"): (None, None, "open"),
+    ("GET", "pipelines"): (None, None, "open"), ("GET", "pipelines/history"): (None, None, "open"), ("GET", "pipelines/revision"): (None, None, "open"),
+    ("POST", "pipelines/save"): (None, None, "open"), ("POST", "pipelines/validate"): (None, None, "open"), ("POST", "pipelines/plan"): (None, None, "open"),
+    ("POST", "pipelines/export-marimo"): (None, None, "open"), ("POST", "pipelines/run"): (None, None, "open"),
+    ("GET", "runs"): (None, None, "open"), ("GET", "report"): (None, None, "open"), ("GET", "review"): (None, None, "open"), ("POST", "review/decide"): (None, None, "open"),
+    ("GET", "sql/history"): (None, None, "open"), ("POST", "sql/query"): (None, None, "open"), ("POST", "sql/cancel"): (None, None, "open"),
+    ("GET", "chat/status"): (None, None, "open"), ("POST", "chat/cancel"): (None, None, "open"), ("POST", "chat/approve"): (None, None, "open"),
+    ("POST", "chat/stream"): (None, None, "open"),
+    ("GET", "workspace/status"): (None, None, "open"), ("POST", "workspace/ask"): (None, None, "open"), ("POST", "workspace/propose"): (None, None, "open"),
+    ("POST", "workspace/apply"): (None, None, "open"), ("POST", "workspace/cancel"): (None, None, "open"), ("POST", "workspace/load"): (None, None, "open"),
+    ("POST", "workspace/data"): (None, None, "confirmed"), ("POST", "workspace/model"): (None, None, "confirmed"), ("POST", "workspace/shutdown"): (None, None, "confirmed"),
+    ("GET", "gpu/status"): (None, None, "open"), ("GET", "gpu/provision"): (None, None, "open"), ("POST", "gpu/provision"): (None, None, "open"),
+    ("POST", "gpu/jobs"): (None, None, "open"), ("GET", "gpu/jobs"): (None, None, "open"), ("POST", "gpu/jobs/cancel"): (None, None, "open"),
+    ("POST", "gpu/model/load"): (None, None, "open"), ("POST", "gpu/model/unload"): (None, None, "confirmed"),
+    ("POST", "session/rotate"): (None, None, "excluded"),
+    ("GET", "tracking/runs"): (None, "RunList", "open"), ("GET", "tracking/events"): (None, "RunBatch", "open"), ("POST", "tracking/ack"): ("AckRequest", "AckReply", "open"),
+    ("POST", "workflows/plan"): ("WorkflowPlanRequest", "WorkflowPlan", "open"), ("POST", "workflows/start"): ("WorkflowStartRequest", "ExecutionStatus", "open"),
+    ("GET", "workflows/status"): (None, "ExecutionStatus", "open"), ("POST", "workflows/cancel"): ("ExecutionCancelRequest", "ExecutionStatus", "open"),
+    ("GET", "workflows/list"): (None, "ExecutionList", "open"),
+    ("GET", "download"): (None, None, "open"),
+}
+
+
+def openapi() -> dict:
+    """OpenAPI 3.1 for the runtime. Schemas are the contract definitions (one source); there is no handwritten second description of any typed route."""
+    def swap(node):
+        if isinstance(node, dict):
+            return {k: (v.replace("#/definitions/", "#/components/schemas/") if k == "$ref" else swap(v)) for k, v in node.items()}
+        return [swap(v) for v in node] if isinstance(node, list) else node
+
+    schemas = swap(definitions())
+    paths: dict = {}
+    for (method, route), (request, response, remote) in sorted(ROUTES.items(), key=lambda i: (i[0][1], i[0][0])):
+        ok = {"description": "OK", "content": {"application/json": {"schema": {"$ref": f"#/components/schemas/{response}"} if response else {"type": "object"}}}}
+        if route == "chat/stream":
+            ok = {"description": "text/event-stream of atalla.chat-event/1 frames: status, delta, proposal, error, done (exactly one terminal event)",
+                  "content": {"text/event-stream": {"schema": {"type": "string"}}}}
+        if route == "download":
+            ok = {"description": "A file under runs/ or exports/", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
+        operation = {"operationId": f"{method.lower()}_{route.replace('/', '_').replace('-', '_')}", "x-atalla-remote": remote,
+                     "x-atalla-typed": bool(request or response), "security": [{"sessionToken": []}],
+                     "responses": {"200": ok, **{str(c): {"description": t, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+                                                for c, t in ((400, "Bad request"), (401, "Missing or invalid session token"), (403, "Refused"), (404, "No such endpoint"),
+                                                             (409, "Conflict or confirmation needed"), (413, "Too large"), (422, "Invalid"), (429, "Rate limited"), (503, "Unavailable"))}}}
+        if method == "POST":
+            operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"$ref": f"#/components/schemas/{request}"} if request else {"type": "object"}}}}
+        paths.setdefault(f"/api/{route}", {})[method.lower()] = operation
+    return {"openapi": "3.1.0", "info": {"title": "Atalla runtime", "version": CONTRACTS, "description": "Loopback runtime served by the stdlib or ASGI backend; reachable from Studio only over the sealed relay."},
+            "x-atalla-contract-digest": digest(), "servers": [{"url": "http://127.0.0.1:{port}", "variables": {"port": {"default": "0"}}}],
+            "paths": paths, "components": {"schemas": schemas, "securitySchemes": {"sessionToken": {"type": "http", "scheme": "bearer"}}}}
+
+
+def render_openapi() -> str:
+    return json.dumps(openapi(), indent=1, sort_keys=True, ensure_ascii=False) + "\n"
