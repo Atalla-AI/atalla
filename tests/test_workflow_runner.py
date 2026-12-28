@@ -346,3 +346,80 @@ def test_route_replies_conform_to_the_openapi_components(tmp_path):
     check("ExecutionList", rt.get_workflows_list({}))
     check("ExecutionStatus", rt.post_workflows_cancel({"id": started["execution_id"]}))
     check("ExecutionCancelRequest", {"id": started["execution_id"]})
+
+
+# -- P0 2.2: the confirmation covers exactly the objects the owner saw, even if the world changes while the workflow queues ---------------------
+def queue_confirmed_free(r, gpu, wid="free-kept-results", key="q"):
+    """Confirm the plan, then hold the GPU slot so the destructive execution waits in the queue."""
+    plan = r.plan(BY_ID[wid])
+    r._gpu.acquire()
+    execution = r.start(BY_ID[wid], key=key, confirmation=plan["token"])
+    return plan, execution
+
+
+def finish(r, execution):
+    r._gpu.release()
+    assert execution.done.wait(10)
+
+
+def test_an_object_created_while_queued_is_never_released():
+    r, gpu = runner()
+    seed_keep_and_scratch(r)
+    _, execution = queue_confirmed_free(r, gpu)
+    newcomer = gpu._add("keep_made_while_waiting", [{"x": 1}], "frame")      # same prefix, created after the owner looked
+    finish(r, execution)
+    assert execution.state == "failed" and "stale" in execution.error and newcomer in gpu.meta
+    assert [o for o in gpu.objects() if o.name.startswith("keep_")], "nothing may have been released by a stale plan"
+    assert "release" not in gpu.calls
+
+
+def test_an_empty_confirmed_plan_releases_nothing_that_appears_later():
+    r, gpu = runner()
+    plan, execution = queue_confirmed_free(r, gpu)                           # nothing matches yet
+    assert plan["objects"] == []
+    appears = gpu._add("keep_late", [{"x": 1}], "frame")
+    finish(r, execution)
+    assert appears in gpu.meta and execution.state == "failed"
+
+
+def test_a_replaced_version_or_changed_model_or_session_invalidates_the_plan():
+    for change in ("version", "model", "session"):
+        r, gpu = runner()
+        seed_keep_and_scratch(r)
+        _, execution = queue_confirmed_free(r, gpu, wid="free-everything-in-vram" if change == "model" else "free-kept-results", key=f"q-{change}")
+        before = {o.id for o in gpu.objects()}
+        if change == "version":
+            victim = next(o for o in gpu.objects() if o.name.startswith("keep_"))
+            gpu.meta[victim.id]["version"] += 1
+        elif change == "model":
+            gpu.model = {"model_id": "other/model", "pid": 2}
+        else:
+            gpu.session_id = "ses-replacement"
+        finish(r, execution)
+        assert execution.state == "failed" and "stale" in execution.error, change
+        assert {o.id for o in gpu.objects()} == before and "release" not in gpu.calls, change
+
+
+def test_model_unload_needs_the_confirmed_model_and_double_confirmation_is_refused():
+    r, gpu = runner()
+    seed_keep_and_scratch(r)
+    plan = r.plan(BY_ID["free-everything-in-vram"])
+    first = r.start(BY_ID["free-everything-in-vram"], key="a", confirmation=plan["token"], wait=True)
+    assert first.state == "succeeded"
+    with pytest.raises(W.WorkflowError):                                     # the same token a second time, even with a new key
+        r.start(BY_ID["free-everything-in-vram"], key="b", confirmation=plan["token"])
+
+
+def test_parallel_starts_with_one_token_confirm_only_one():
+    r, gpu = runner()
+    seed_keep_and_scratch(r)
+    plan = r.plan(BY_ID["free-kept-results"])
+    results = []
+    def go(i):
+        try:
+            results.append(r.start(BY_ID["free-kept-results"], key=f"p{i}", confirmation=plan["token"], wait=True).state)
+        except W.WorkflowError:
+            results.append("refused")
+    threads = [threading.Thread(target=go, args=(i,)) for i in range(4)]
+    [t.start() for t in threads]; [t.join(10) for t in threads]
+    assert sorted(results).count("succeeded") == 1 and results.count("refused") == 3
