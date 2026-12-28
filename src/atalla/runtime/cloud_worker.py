@@ -435,11 +435,12 @@ def serve(code: str, workspace: str = f"{ROOT}/workspace", stop: threading.Event
     bridge = MolabBridge(DirectTransport())
     os.makedirs(workspace, exist_ok=True)
     from ..session import DEFAULT_ROOT, GpuSession
-    from ..session.chat import SessionChatEngine
+    from ..session.chat import AdaptiveEngine
 
     # a persistent session on this host owns the model: chat uses it. Without one, the worker behaves as before.
     session = GpuSession(os.environ.get("ATALLA_SESSION_ROOT", DEFAULT_ROOT))
-    engine = SessionChatEngine(session) if session.alive() else PairChatEngine(bridge, "Qwen/Qwen3.5-4B")
+    # chosen per call, not once: a relay started before the session (or outliving it) follows the session, and says OFFLINE while there is none
+    engine = AdaptiveEngine(session, PairChatEngine(bridge, "Qwen/Qwen3.5-4B"))
     backend = os.environ.get("ATALLA_RUNTIME_SERVER", "legacy")   # 'asgi' needs the runtime-api extra; the default stays the stdlib server
     server, guard = create_server(workspace, port=0, chat_engine=engine, bridge=bridge, session=session, backend=backend)
     threading.Thread(target=server.serve_forever, daemon=True).start()
