@@ -423,3 +423,26 @@ def test_parallel_starts_with_one_token_confirm_only_one():
     threads = [threading.Thread(target=go, args=(i,)) for i in range(4)]
     [t.start() for t in threads]; [t.join(10) for t in threads]
     assert sorted(results).count("succeeded") == 1 and results.count("refused") == 3
+
+
+# -- P0 2.6: reusing an existing result returns the same measured values, never lost evidence --------------------------------------------------
+def aggregate_evidence(execution):
+    return next(e["data"] for e in execution.evidence if e["op"] == "aggregate")
+
+
+def test_reusing_an_existing_aggregate_returns_the_same_measured_rows_for_a_distinct_key():
+    r, gpu = runner()
+    first = r.start(BY_ID["keep-revenue-by-region"], key="a", wait=True, reuse="existing")
+    second = r.start(BY_ID["keep-revenue-by-region"], key="b", wait=True, reuse="existing")
+    one, two = aggregate_evidence(first), aggregate_evidence(second)
+    assert one["rows"] and two["rows"] == one["rows"] and two["rows_source"] == "saved" and two["object"]["id"] == one["object"]["id"]
+    assert gpu.calls.count("aggregate") == 1                                 # nothing was recomputed
+
+
+def test_absent_evidence_is_reported_as_absent_not_as_an_empty_result():
+    r, gpu = runner()
+    r.start(BY_ID["keep-revenue-by-region"], key="a", wait=True, reuse="existing")
+    r._saved_rows.clear()                                                     # the remembered rows are gone (for example evicted)
+    evidence = aggregate_evidence(r.start(BY_ID["keep-revenue-by-region"], key="b", wait=True, reuse="existing"))
+    assert evidence["rows"] == [] and evidence["rows_source"] == "none" and evidence["rows_complete"] is False
+    assert gpu.calls.count("aggregate") == 1

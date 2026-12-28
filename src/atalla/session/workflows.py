@@ -184,6 +184,7 @@ class WorkflowRunner:
         self.session, self.clock = session, clock
         self._executions: dict[str, Execution] = {}
         self._tokens: dict[str, dict] = {}
+        self._saved_rows: dict[tuple[str, int], list] = {}   # (object id, version) -> the measured rows seen when it was built: exact evidence for a later reuse
         self._reuse: dict[str, str] = {}      # fingerprint of (operation, params, input id) -> object id, only valid while that object is still resident
         self._lock = threading.Lock()
         self._gpu = threading.Semaphore(1)    # one execution touches the GPU at a time
@@ -436,7 +437,16 @@ class WorkflowRunner:
                     raise ValueError("every aggregation here needs a column")
                 metrics.setdefault(a["column"], []).append(AGGREGATE.get(a["function"], a["function"]))
             ref = cached(lambda: data.aggregate(parent, group_by=p.get("group_by") or [], metrics=metrics, sort_by=p.get("sort_by"), name=name))
-            self._evidence(execution, node, {"object": _ref_view(ref), "rows": list(ref.rows)[:50]})
+            rows, source = list(ref.rows)[:50], "built"
+            if rows:
+                self._saved_rows[(ref.id, ref.version)] = rows
+            elif ref.rows_count == 0:
+                source = "empty"                                     # a legitimately empty result is evidence too
+            elif (ref.id, ref.version) in self._saved_rows:
+                rows, source = self._saved_rows[(ref.id, ref.version)], "saved"          # the same object and version measured earlier by this runner
+            else:
+                source = "none"                                      # evidence is absent (not an empty result): say so, never present it as measured
+            self._evidence(execution, node, {"object": _ref_view(ref), "rows": rows, "rows_source": source, "rows_complete": len(rows) >= ref.rows_count or source == "empty"})
             return ref
         if op == "profile":
             self._evidence(execution, node, {"object": _ref_view(parent), "profile": data.profile(parent)})
