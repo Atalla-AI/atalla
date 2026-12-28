@@ -55,3 +55,28 @@ def test_a_request_for_another_allowed_model_is_refused_without_loading():
 def test_the_mock_engine_still_works_and_is_not_labelled_a_served_model():
     status = ChatService(FakeInferenceEngine()).status()
     assert status["served_model"] is None and status["chat"]["ready"] is True and status["provenance"] == "MOCKED"
+
+
+def test_a_stream_closed_before_its_first_frame_frees_the_slot_once():
+    service = ChatService(FakeInferenceEngine())
+    request = service.validate({"request_id": "req-slot-001", "workspace_id": "default", "model_id": "Qwen/Qwen3.5-4B", "messages": [{"role": "user", "content": "hi"}]})
+    service.acquire(request.request_id)
+    frames = service.stream(request)
+    with pytest.raises(ChatError) as busy:
+        service.acquire("req-other-001")
+    assert busy.value.status == 429
+    frames.close(); frames.close()                       # never iterated, closed twice
+    service.acquire("req-other-002")                     # the slot is free again, and was released only once
+    with pytest.raises(ChatError):
+        service.acquire("req-other-003")
+
+
+def test_a_finished_stream_does_not_release_twice():
+    service = ChatService(FakeInferenceEngine())
+    request = service.validate({"request_id": "req-slot-002", "workspace_id": "default", "model_id": "Qwen/Qwen3.5-4B", "messages": [{"role": "user", "content": "hi"}]})
+    service.acquire(request.request_id)
+    frames = service.stream(request)
+    list(frames); frames.close()
+    service.acquire("req-next-0001")
+    with pytest.raises(ChatError):
+        service.acquire("req-next-0002")

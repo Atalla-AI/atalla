@@ -267,6 +267,10 @@ class WorkflowRunner:
             raise WorkflowError("the GPU session has no object named " + ", ".join(f"“{a}”" for a in absent), [f"missing object “{a}”" for a in absent])
         execution = Execution(execution_id, execution_id, workflow, steps=[{"node": n["id"], "op": n["op"], "state": "pending"} for n in order(workflow)], confirmed=confirmed)
         with self._lock:
+            # the decisive check and the binding are one step under the lock: two different specs racing on one unused key cannot both start
+            bound = self._key_spec.get(key)
+            if bound is not None and bound != fingerprint(workflow):
+                raise WorkflowError("this idempotency key was already used for a different workflow; use a new key")
             winner = self._executions.setdefault(execution_id, execution)
             if winner is not execution:
                 return winner

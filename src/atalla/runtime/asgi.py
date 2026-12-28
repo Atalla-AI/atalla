@@ -173,8 +173,12 @@ def create_app(runtime: Runtime, guard: Guard, static: Path | None = None):
                     await anyio.to_thread.run_sync(cancel_engine, chat_request.request_id)
                 threading.Thread(target=close_when_idle, args=(frames,), daemon=True, name="chat-close").start()
 
-        headers = {**SECURITY_HEADERS, **cors(request), "x-accel-buffering": "no", "x-request-id": request.state.request_id}
-        return StreamingResponse(body_iterator(), media_type="text/event-stream; charset=utf-8", headers=headers)
+        try:
+            headers = {**SECURITY_HEADERS, **cors(request), "x-accel-buffering": "no", "x-request-id": request.state.request_id}
+            return StreamingResponse(body_iterator(), media_type="text/event-stream; charset=utf-8", headers=headers)
+        except BaseException:
+            frames.close()       # a start that failed before the first frame frees only its own slot
+            raise
 
     def download(request: Request) -> Response:
         path = runtime.workspace.path(request.query_params["path"])
