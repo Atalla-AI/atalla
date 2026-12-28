@@ -147,6 +147,25 @@ ROUTES: dict[tuple[str, str], tuple[str | None, str | None, str]] = {
 }
 
 
+# Query parameters of the GET routes, read from the handlers (tests/test_contracts.py compares this table with the handler source, so a new query read cannot go undocumented).
+# route -> {name: (JSON schema, required)}
+_INT = {"type": "integer", "minimum": 0}
+QUERY: dict[str, dict[str, tuple[dict, bool]]] = {
+    "gpu/status": {"refresh": ({"type": "string", "enum": ["1"]}, False)},
+    "gpu/jobs": {"id": ({"type": "string"}, True)},
+    "datasets/preview": {"id": ({"type": "string"}, True), "offset": (_INT, False), "limit": ({"type": "integer", "minimum": 1, "maximum": 500, "default": 50}, False),
+                         "column": ({"type": "string"}, False), "op": ({"type": "string"}, False), "value": ({"type": "string"}, False)},
+    "datasets/profile": {"id": ({"type": "string"}, True)},
+    "quality": {"id": ({"type": "string"}, True), "label": ({"type": "string"}, False), "text": ({"type": "string"}, False)},
+    "tracking/events": {"project": ({"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, True), "run": ({"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, True),
+                        "after": ({**_INT, "default": 0}, False), "limit": ({"type": "integer", "minimum": 1, "default": 200}, False)},
+    "workflows/status": {"id": ({"type": "string"}, True)},
+    "report": {"run": ({"type": "string"}, True)}, "review": {"run": ({"type": "string"}, True)},
+    "pipelines/history": {"id": ({"type": "string"}, True)}, "pipelines/revision": {"id": ({"type": "string"}, True), "revision": ({"type": "integer", "minimum": 0}, True)},
+    "download": {"path": ({"type": "string"}, True)},
+}
+
+
 def openapi() -> dict:
     """OpenAPI 3.1 for the runtime. Schemas are the contract definitions (one source); there is no handwritten second description of any typed route."""
     def swap(node):
@@ -168,6 +187,8 @@ def openapi() -> dict:
                      "responses": {"200": ok, **{str(c): {"description": t, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
                                                 for c, t in ((400, "Bad request"), (401, "Missing or invalid session token"), (403, "Refused"), (404, "No such endpoint"),
                                                              (409, "Conflict or confirmation needed"), (413, "Too large"), (422, "Invalid"), (429, "Rate limited"), (503, "Unavailable"))}}}
+        if method == "GET" and route in QUERY:
+            operation["parameters"] = [{"name": n, "in": "query", "required": req, "schema": sch} for n, (sch, req) in QUERY[route].items()]
         if method == "POST":
             operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"$ref": f"#/components/schemas/{request}"} if request else {"type": "object"}}}}
         paths.setdefault(f"/api/{route}", {})[method.lower()] = operation
