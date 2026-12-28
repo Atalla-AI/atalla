@@ -1,3 +1,4 @@
+import hashlib
 import json
 import threading
 
@@ -63,7 +64,8 @@ def test_projection_never_carries_rows_paths_prompts_or_reports(runs, tmp_path):
     kinds = [e["kind"] for e in batch["events"]]
     assert kinds == ["table", "report", "artifact", "mystery"]          # nothing is dropped, so seq stays contiguous
     assert [e["seq"] for e in batch["events"]] == [1, 2, 3, 4]
-    assert batch["events"][0]["data"] == {"name": "secret_table", "columns": 2, "row_count": 2}
+    assert batch["events"][0]["data"] == {"name_sha256": hashlib.sha256(b"secret_table").hexdigest()[:16], "columns": 2, "row_count": 2}
+    assert "secret_table" not in text and "weights" not in text      # names (possibly file-derived) travel as hashes unless the run opts in
     assert batch["events"][1]["data"] is None and batch["events"][3]["data"] is None
 
 
@@ -157,7 +159,7 @@ def test_session_operations_are_recorded_automatically_without_parameters(runs):
     batch = sync.read_batch(runs, "p", "auto")
     events = [e for e in batch["events"] if e["kind"] == "operation"]
     assert [e["data"]["method"] for e in events] == ["aggregate", "filter"]
-    assert events[0]["data"]["outputs"] == [{"id": "h9", "name": "keep_x", "version": 2, "kind": "frame", "rows": 5}]
+    assert events[0]["data"]["outputs"] == [{"id": "h9", "version": 2, "kind": "frame", "rows": 5, "name_sha256": hashlib.sha256(b"keep_x").hexdigest()[:16]}]
     assert events[0]["data"]["inputs"] == [{"id": "h1"}] and events[1]["data"]["ok"] is False and events[1]["data"]["error_code"] == "RuntimeError"
     assert "123-45-6789" not in json.dumps(batch) and "secret_col" not in json.dumps(batch)
     run.finish()
@@ -205,3 +207,44 @@ def test_big_integers_inside_operations_and_pipelines_are_wrapped_too(runs):
     assert events[0]["data"]["outputs"][0]["rows"] == {"$int64": str(2**60)}
     assert events[1]["data"]["original_rows"] == {"$int64": str(2**62)} and events[1]["data"]["steps"][0]["rows_in"] == {"$int64": str(2**55)}
     assert sync.unwire(events[1]["data"])["original_rows"] == 2**62
+
+
+def test_names_travel_in_plain_only_for_runs_that_opt_in(runs):
+    off = atalla.init("p", id="no-labels", mode="online")
+    off.log_table("customers_private_file", ["a"], [[1]])
+    on = atalla.init("p", id="labels", mode="online", tags=["share-labels"])
+    on.log_table("customers_private_file", ["a"], [[1]])
+    assert "customers_private_file" not in json.dumps(sync.read_batch(runs, "p", "no-labels"))
+    assert sync.read_batch(runs, "p", "labels")["events"][0]["data"]["name"] == "customers_private_file"
+
+
+def test_acknowledgements_from_racing_threads_stay_monotonic_and_leave_no_litter(runs):
+    import threading
+    run = atalla.init("p", id="race", mode="online")
+    for i in range(40):
+        run.log({"v": i}, step=i)
+    run.finish()
+    for round_ in range(5):
+        directory = sync._locate(runs, "p", "race")
+        sync_file = directory / sync.ACK_FILE
+        sync_file.unlink(missing_ok=True)
+        order = list(range(1, 41))
+        (order.reverse() if round_ % 2 else None)
+        threads = [threading.Thread(target=sync.write_ack, args=(directory, seq, 40)) for seq in order]
+        [t.start() for t in threads]; [t.join(10) for t in threads]
+        assert sync.read_ack(directory) == 40
+        assert not [f for f in directory.iterdir() if f.name.endswith(".tmp")]
+
+
+def test_a_failed_ack_write_keeps_the_old_value_and_a_retry_succeeds(runs, monkeypatch):
+    run = atalla.init("p", id="fail", mode="online")
+    run.log({"v": 1}, step=1); run.log({"v": 2}, step=2)
+    directory = sync._locate(runs, "p", "fail")
+    assert sync.write_ack(directory, 1, 3) == 1
+    real = sync.os.replace
+    monkeypatch.setattr(sync.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        sync.write_ack(directory, 2, 3)
+    assert sync.read_ack(directory) == 1 and not [f for f in directory.iterdir() if f.name.endswith(".tmp")]
+    monkeypatch.setattr(sync.os, "replace", real)
+    assert sync.write_ack(directory, 2, 3) == 2 and sync.write_ack(directory, 1, 3) == 2      # retry works; going backwards is ignored

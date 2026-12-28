@@ -178,7 +178,7 @@ def test_tracking_records_steps_and_operations_in_the_same_run(tmp_path):
     steps = [x["data"] for x in batch["events"] if x["kind"] == "step"]
     assert [t["state"] for t in steps] == ["done"] * len(steps) and steps[0]["workflow"] == "revenue-by-region"
     ops = [x["data"] for x in batch["events"] if x["kind"] == "operation"]
-    assert ops[0]["method"] == "aggregate" and ops[0]["outputs"][0]["name"].startswith("wf_revenue-by-region")
+    assert ops[0]["method"] == "aggregate" and "name" not in ops[0]["outputs"][0] and len(ops[0]["outputs"][0]["name_sha256"]) == 16
     assert all(x["data"] is None or "rows" not in json.dumps(x["data"]) or x["kind"] == "operation" for x in batch["events"])   # evidence rows never enter the run record
 
 
