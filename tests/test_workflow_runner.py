@@ -34,8 +34,8 @@ def runner(gate=None):
     return W.WorkflowRunner(Session(gpu)), gpu
 
 
-def run(r, wid, key="k", **kw):
-    e = r.start(BY_ID[wid], key=key, wait=True, **kw)
+def run(r, wid, key=None, **kw):
+    e = r.start(BY_ID[wid], key=key or f"k-{wid}", wait=True, **kw)    # one key per workflow: a key never stands for two different workflows
     return e
 
 
@@ -445,4 +445,13 @@ def test_absent_evidence_is_reported_as_absent_not_as_an_empty_result():
     r._saved_rows.clear()                                                     # the remembered rows are gone (for example evicted)
     evidence = aggregate_evidence(r.start(BY_ID["keep-revenue-by-region"], key="b", wait=True, reuse="existing"))
     assert evidence["rows"] == [] and evidence["rows_source"] == "none" and evidence["rows_complete"] is False
+    assert gpu.calls.count("aggregate") == 1
+
+
+def test_a_key_reused_with_a_different_workflow_is_rejected_and_the_same_spec_returns_the_same_execution():
+    r, gpu = runner()
+    first = r.start(BY_ID["revenue-by-region"], key="shared", wait=True)
+    with pytest.raises(W.WorkflowError, match="different workflow"):
+        r.start(BY_ID["keep-revenue-by-region"], key="shared")
+    assert r.start(BY_ID["revenue-by-region"], key="shared") is first          # same key and spec: the same execution, nothing runs twice
     assert gpu.calls.count("aggregate") == 1

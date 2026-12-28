@@ -189,6 +189,7 @@ class WorkflowRunner:
         self._lock = threading.Lock()
         self._gpu = threading.Semaphore(1)    # one execution touches the GPU at a time
         self._queued = 0
+        self._key_spec: dict[str, str] = {}   # idempotency key -> fingerprint of the workflow it first started
 
     # -- planning and confirmation ------------------------------------------------------------------------------------------
     def _targets(self, workflow: dict) -> tuple[list, bool]:
@@ -248,6 +249,10 @@ class WorkflowRunner:
         if problems:
             raise WorkflowError("invalid workflow", problems)
         key = key or secrets.token_hex(8)
+        with self._lock:
+            first = self._key_spec.get(key)
+        if first is not None and first != fingerprint(workflow):
+            raise WorkflowError("this idempotency key was already used for a different workflow; use a new key")
         execution_id = hashlib.sha256(canonical({"w": fingerprint(workflow), "k": key})).hexdigest()[:16]
         with self._lock:
             existing = self._executions.get(execution_id)
@@ -265,6 +270,7 @@ class WorkflowRunner:
             winner = self._executions.setdefault(execution_id, execution)
             if winner is not execution:
                 return winner
+            self._key_spec[key] = fingerprint(workflow)       # a key is bound only by a start that really created an execution
             self._queued += 1
         thread = threading.Thread(target=self._run, args=(execution, track, narration, reuse), daemon=True, name=f"workflow-{execution_id}")
         thread.start()
