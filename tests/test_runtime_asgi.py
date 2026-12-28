@@ -225,3 +225,73 @@ def test_first_chunk_arrives_before_the_generation_ends_and_disconnect_cancels_a
     assert status == 200                                                                  # the slot is free again
     server.shutdown()
     server.server_close()
+
+
+class BlockedStepEngine(FakeInferenceEngine):
+    """MOCKED: one token, then a step that blocks until the engine is cancelled (a stuck token step). No timeout shortcut."""
+
+    def __init__(self):
+        super().__init__()
+        self.first, self.unblocked, self.cancelled_ids, self.exited = threading.Event(), threading.Event(), [], threading.Event()
+
+    def stream(self, request):
+        from atalla.inference.protocol import ChatDelta
+        try:
+            yield ChatDelta(request_id=request.request_id, index=0, text="one ", provenance="MOCKED")
+            self.first.set()
+            self.unblocked.wait(60)          # only cancel() ends this step early
+            yield ChatDelta(request_id=request.request_id, index=1, text="late ", provenance="MOCKED")
+        finally:
+            self.exited.set()
+
+    def cancel(self, request_id):
+        self.cancelled_ids.append(request_id)
+        self.unblocked.set()
+        super().cancel(request_id)
+
+
+def test_disconnect_cancels_the_engine_even_while_a_token_step_is_blocked_and_frees_the_slot(tmp_path):
+    engine = BlockedStepEngine()
+    server, guard = start("asgi", tmp_path, chat_engine=engine)
+    port = server.server_address[1]
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    connection.request("POST", "/api/chat/stream", json.dumps(chat_body("req-blk00001")), {"Content-Type": "application/json", "Authorization": f"Bearer {guard.token}"})
+    sock = connection.sock
+    response = connection.getresponse()
+    assert response.readline().startswith(b"event: status")
+    assert engine.first.wait(5)
+    time.sleep(0.3)                                                # the next token step is now blocked inside the engine
+    started = time.monotonic()
+    sock.shutdown(2)
+    connection.close()                                             # the browser went away mid-step
+    assert engine.exited.wait(5), "the blocked step was never cancelled"
+    assert time.monotonic() - started < 5 and set(engine.cancelled_ids) == {"req-blk00001"}   # cancel is idempotent: the generator's own cleanup may repeat it
+    deadline, status = time.time() + 10, 0
+    while time.time() < deadline:
+        status = call(port, "POST", "/api/chat/stream", guard.token, body=chat_body("req-blk00002"))[0]
+        if status == 200:
+            break
+        time.sleep(0.1)
+    assert status == 200                                           # the slot was released by the generator's own close, not another request's
+    server.shutdown()
+    server.server_close()
+
+
+def test_slow_chat_validation_does_not_block_health_or_other_requests(tmp_path):
+    server, guard = start("asgi", tmp_path, chat_engine=FakeInferenceEngine())
+    port = server.server_address[1]
+    from atalla.inference.transport import ChatService
+    real = ChatService.validate
+    ChatService.validate = lambda self, body: (time.sleep(1.5), real(self, body))[1]
+    try:
+        slow = threading.Thread(target=lambda: call(port, "POST", "/api/chat/stream", guard.token, body=chat_body("req-slow0001")))
+        slow.start()
+        time.sleep(0.3)
+        started = time.monotonic()
+        assert call(port, "GET", "/api/health", guard.token)[0] == 200
+        assert time.monotonic() - started < 1.0                      # the event loop stayed free while validation ran in a worker thread
+        slow.join(10)
+    finally:
+        ChatService.validate = real
+        server.shutdown()
+        server.server_close()

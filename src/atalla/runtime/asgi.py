@@ -38,6 +38,7 @@ def _problem(status: int, message: str, request_id: str, problems=None) -> dict:
 
 def create_app(runtime: Runtime, guard: Guard, static: Path | None = None):
     import anyio
+    import anyio.to_thread
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse, Response, StreamingResponse
     from starlette.concurrency import run_in_threadpool
@@ -133,12 +134,16 @@ def create_app(runtime: Runtime, guard: Guard, static: Path | None = None):
             status, message, problems = http_error(error)
             return fail(request, status, message, problems)
 
-    def close_frames(frames, request_id: str) -> None:
+    def cancel_engine(request_id: str) -> None:
         try:
             runtime._chat().cancel({"request_id": request_id})
         except Exception:
             pass
-        for _ in range(250):   # a generator cannot be closed while another thread is inside it
+
+    def close_when_idle(frames) -> None:
+        """A generator cannot be closed while another thread is inside it. Closing it (which frees the chat slot) waits, in this
+        background thread, until the in-flight token step returns; nothing else waits for it."""
+        for _ in range(30_000):   # up to ~10 minutes; the engine was already told to stop
             try:
                 frames.close()
                 return
@@ -150,8 +155,8 @@ def create_app(runtime: Runtime, guard: Guard, static: Path | None = None):
 
         service = runtime._chat()
         try:
-            chat_request = service.validate(body)
-            service.acquire(chat_request.request_id)
+            chat_request = await run_in_threadpool(service.validate, body)      # reads dataset metadata and the schema: blocking, never on the loop
+            await run_in_threadpool(service.acquire, chat_request.request_id)
         except ChatError as error:
             return fail(request, error.status, str(error))
         frames = service.stream(chat_request)
@@ -159,13 +164,14 @@ def create_app(runtime: Runtime, guard: Guard, static: Path | None = None):
         async def body_iterator():
             try:
                 while True:
-                    chunk = await run_in_threadpool(next, frames, None)
+                    chunk = await anyio.to_thread.run_sync(next, frames, None, abandon_on_cancel=True)   # a disconnect must not wait for a blocked step
                     if chunk is None:
                         break
                     yield chunk
-            finally:   # a disconnect cancels this task: stop the engine, then close the frames (which frees the slot) once the in-flight step returns
+            finally:   # a disconnect cancels this task: ask the engine to stop now, close the generator (freeing the slot) when its step exits
                 with anyio.CancelScope(shield=True):
-                    await run_in_threadpool(close_frames, frames, chat_request.request_id)
+                    await anyio.to_thread.run_sync(cancel_engine, chat_request.request_id)
+                threading.Thread(target=close_when_idle, args=(frames,), daemon=True, name="chat-close").start()
 
         headers = {**SECURITY_HEADERS, **cors(request), "x-accel-buffering": "no", "x-request-id": request.state.request_id}
         return StreamingResponse(body_iterator(), media_type="text/event-stream; charset=utf-8", headers=headers)
