@@ -136,3 +136,32 @@ def test_identity_signs_in_once_and_refreshes_before_expiry(monkeypatch):
     assert (identity.token(), identity.token()) == ("t1", "t1") and identity.uid == "anon"
     now[0] += 3400
     assert identity.token() == "t2" and calls == ["/v1/accounts:signUp", "/v1/token"]
+
+
+def test_direct_destructive_routes_are_refused_over_the_relay():
+    import json
+    for path, body in (("workspace/data", {"method": "release", "params": {"object": "h1"}}), ("workspace/model", {"action": "unload"}),
+                       ("workspace/shutdown", {"confirm": "SHUTDOWN"}), ("gpu/model/unload", {})):
+        assert cloud.refused("POST", path, json.dumps(body)), path
+    for path, body in (("workspace/data", {"method": "filter", "params": {}}), ("workspace/model", {"action": "load"}), ("workflows/start", {"workflow": {}}),
+                       ("workflows/plan", {}), ("chat/stream", {})):
+        assert cloud.refused("POST", path, json.dumps(body)) is None, path
+    assert cloud.refused("GET", "workspace/status", None) is None and cloud.refused("POST", "workspace/data", "not json") is None
+
+
+def test_worker_answers_403_for_direct_destructive_requests_and_never_calls_the_runtime(stack):
+    relay, seal, worker = stack
+    seen = []
+    from atalla.runtime import api as runtime_api
+    original = runtime_api.Runtime.post_workspace_data
+    runtime_api.Runtime.post_workspace_data = lambda self, body: seen.append(body) or {}
+    try:
+        for i, (path, body) in enumerate((("workspace/data", {"method": "release", "params": {"object": "h1"}}), ("workspace/model", {"action": "unload"}),
+                                          ("workspace/shutdown", {"confirm": "SHUTDOWN"}))):
+            rid = f"request-gate{i}aa"
+            worker.accept(rid, seal.seal(ask(seal, "POST", path, json.dumps(body)), "req", rid)).join(10)
+            status, answer = relay.answer(seal, rid)
+            assert status == 403 and b"workflows/plan" in answer
+        assert seen == []
+    finally:
+        runtime_api.Runtime.post_workspace_data = original
