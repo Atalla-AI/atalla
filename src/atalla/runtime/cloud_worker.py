@@ -443,6 +443,8 @@ def serve(code: str, workspace: str = f"{ROOT}/workspace", stop: threading.Event
     backend = os.environ.get("ATALLA_RUNTIME_SERVER", "legacy")   # 'asgi' needs the runtime-api extra; the default stays the stdlib server
     server, guard = create_server(workspace, port=0, chat_engine=engine, bridge=bridge, session=session, backend=backend)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    # measured identity (the class actually serving, not the requested setting): lets harnesses fail if the backend differs
+    print(f"atalla-runtime backend={'asgi' if hasattr(server, 'wait_ready') else 'legacy'}", file=sys.stderr, flush=True)
     if hasattr(server, "wait_ready") and not server.wait_ready():
         raise CloudError("the ASGI runtime did not become ready")
     try:
