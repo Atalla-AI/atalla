@@ -166,6 +166,7 @@ class Execution:
     narration: dict | None = None
     error: str | None = None
     created: float = field(default_factory=time.time)
+    confirmed: dict | None = None      # the plan body the owner confirmed (object ids+versions, model, session); None for non-destructive workflows
     cancel_flag: threading.Event = field(default_factory=threading.Event)
     done: threading.Event = field(default_factory=threading.Event)
 
@@ -203,24 +204,27 @@ class WorkflowRunner:
                 model = True
         return sorted(objects.values(), key=lambda o: o.id), model
 
+    def _body(self, workflow: dict) -> dict:
+        status = self.session.status()
+        objects, model = self._targets(workflow)
+        return {"workflow": fingerprint(workflow), "session_id": status.get("session_id"), "model": (status.get("model") or {}).get("model_id") if model else None,
+                "objects": [{"id": o.id, "name": o.name, "version": o.version} for o in objects]}
+
     def plan(self, workflow: dict) -> dict:
         """What a destructive workflow would free right now, plus a one-use token that confirms exactly this."""
         problems = validate(workflow)
         if problems:
             raise WorkflowError("invalid workflow", problems)
-        status = self.session.status()
-        objects, model = self._targets(workflow)
-        body = {"workflow": fingerprint(workflow), "session_id": status.get("session_id"), "model": (status.get("model") or {}).get("model_id") if model else None,
-                "objects": [{"id": o.id, "name": o.name, "version": o.version} for o in objects]}
+        body = self._body(workflow)
         digest = hashlib.sha256(canonical(body)).hexdigest()
         token = secrets.token_urlsafe(24)
         expires = self.clock() + CONFIRMATION_TTL_S
         with self._lock:
             self._tokens = {t: v for t, v in self._tokens.items() if v["expires"] > self.clock()}
-            self._tokens[token] = {"digest": digest, "expires": expires}
+            self._tokens[token] = {"digest": digest, "expires": expires, "body": body}
         return {"token": token, "digest": digest, "expires_at": expires, **body}
 
-    def _confirm(self, workflow: dict, token: str | None) -> None:
+    def _confirm(self, workflow: dict, token: str | None) -> dict:
         fresh = self.plan(workflow)          # recomputed now: objects or the model may have changed since the owner looked
         if not token:
             raise WorkflowError("this workflow frees GPU memory and needs a confirmation of its plan", plan=fresh)
@@ -231,6 +235,7 @@ class WorkflowRunner:
             raise WorkflowError("the confirmation expired or was already used; review the plan again", plan=self.plan(workflow))
         if held["digest"] != fresh["digest"]:
             raise WorkflowError("what this workflow would free has changed since it was confirmed; review the plan again", plan=self.plan(workflow))
+        return held["body"]   # the exact identities the owner saw: execution may only ever act on these
 
     # -- start, status, cancel ----------------------------------------------------------------------------------------------
     def start(self, workflow: dict, *, key: str | None = None, confirmation: str | None = None, track: str | None = None,
@@ -249,13 +254,12 @@ class WorkflowRunner:
                 return existing
             if self._queued >= MAX_QUEUE:
                 raise WorkflowError("too many workflows are waiting; try again when one finishes")
-        if any(n["op"] in DESTRUCTIVE for n in workflow["nodes"]):
-            self._confirm(workflow, confirmation)
+        confirmed = self._confirm(workflow, confirmation) if any(n["op"] in DESTRUCTIVE for n in workflow["nodes"]) else None
         have = {o.name for o in self.session.objects()}
         absent = [r["object"] for r in workflow.get("requires", []) if r["object"] not in have]
         if absent:
             raise WorkflowError("the GPU session has no object named " + ", ".join(f"“{a}”" for a in absent), [f"missing object “{a}”" for a in absent])
-        execution = Execution(execution_id, execution_id, workflow, steps=[{"node": n["id"], "op": n["op"], "state": "pending"} for n in order(workflow)])
+        execution = Execution(execution_id, execution_id, workflow, steps=[{"node": n["id"], "op": n["op"], "state": "pending"} for n in order(workflow)], confirmed=confirmed)
         with self._lock:
             winner = self._executions.setdefault(execution_id, execution)
             if winner is not execution:
@@ -327,6 +331,12 @@ class WorkflowRunner:
         workflow, data = execution.workflow, self.session.data
         handles: dict[str, object] = {}
         failed = False
+        stale = self._stale(execution)
+        if stale:   # the world changed while this waited in the queue: nothing destructive (or anything else) runs
+            for index in range(len(execution.steps)):
+                self._step(execution, run, index, "skipped", detail="the confirmed plan is stale")
+            execution.state, execution.error = "failed", stale
+            return
         for index, node in enumerate(order(workflow)):
             if execution.cancel_flag.is_set() or failed:
                 self._step(execution, run, index, "cancelled" if execution.cancel_flag.is_set() else "skipped", detail="" if execution.cancel_flag.is_set() else "an earlier step failed")
@@ -350,6 +360,17 @@ class WorkflowRunner:
             execution.state = "cancelled"
         else:
             execution.state = "failed" if failed else "succeeded"
+
+    def _stale(self, execution: Execution) -> str | None:
+        """Re-validate the confirmed plan under the GPU slot, immediately before anything runs. None means it still holds exactly."""
+        plan = execution.confirmed
+        if plan is None:
+            return None
+        now = self._body(execution.workflow)
+        for field_name in ("session_id", "model", "objects"):
+            if now[field_name] != plan[field_name]:
+                return f"the confirmed plan is stale ({field_name} changed while the workflow waited); nothing was changed. Review a new plan and confirm again"
+        return None
 
     @staticmethod
     def _detail(node: dict, ref) -> str:
@@ -444,7 +465,8 @@ class WorkflowRunner:
             return parent if parent not in (None,) and parent is not NOTHING else NOTHING
         if op == "gpu_release":
             names, prefix = set(p.get("names") or []), p.get("prefix") or None
-            hit = [o for o in resident.values() if o.name in names or (prefix is not None and o.name.startswith(prefix))]
+            allowed = {(t["id"], t["version"]) for t in (execution.confirmed or {}).get("objects", [])}   # only identities the owner confirmed
+            hit = [o for o in resident.values() if (o.id, o.version) in allowed and (o.name in names or (prefix is not None and o.name.startswith(prefix)))]
             freed = 0
             for o in hit:
                 freed += int((data.release(o.id) or {}).get("bytes") or o.bytes or 0)
@@ -452,6 +474,8 @@ class WorkflowRunner:
             return NOTHING
         if op == "qwen_unload":
             model = (self.session.status().get("model") or {}).get("model_id")
+            if model and model != (execution.confirmed or {}).get("model"):
+                raise WorkflowError("the resident model is not the one that was confirmed; nothing was unloaded")
             if model:
                 self.session.model.unload()
                 self._evidence(execution, node, {"unloaded": model})
