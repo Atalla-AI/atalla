@@ -42,8 +42,26 @@ def test_seal_binds_key_direction_request_and_sequence():
 def test_only_typed_runtime_routes_are_served():
     assert cloud.allowed("GET", "health") and cloud.allowed("POST", "chat/stream") and cloud.allowed("GET", "gpu/jobs?id=abc")
     for method, path in (("POST", "session/rotate"), ("GET", "../etc/passwd"), ("DELETE", "health"), ("GET", "_chat"), ("POST", "gpu/status"),
-                         ("GET", "http://x"), ("POST", "shell")):
+                         ("GET", "http://x"), ("POST", "shell"),
+                         # alternate spellings the runtime dispatcher folds onto the same handler
+                         ("POST", "session-rotate"), ("POST", "session_rotate"), ("POST", "session/rotate?x=1")):
         assert not cloud.allowed(method, path), path
+
+
+def test_every_accepted_spelling_of_a_destructive_route_is_refused():
+    import json
+    from atalla.runtime.api import handler_for, Runtime
+    spellings = {"workspace/shutdown": {"confirm": "SHUTDOWN"}, "gpu/model/unload": {}, "workspace/model": {"action": "unload"},
+                 "workspace/data": {"method": "release", "params": {}}}
+    for route, body in spellings.items():
+        folded = route.replace("/", "_")
+        variants = {route, route.replace("/", "-"), folded, route.replace("/", "-", 1), route + "?a=1"}
+        for variant in variants:
+            if not cloud.allowed("POST", variant):
+                continue   # not served at all is also safe
+            runtime_handler = handler_for(Runtime, "post", "/api/" + variant.split("?")[0])
+            assert runtime_handler is not None, variant   # accepted by the allowlist implies the runtime would serve it
+            assert cloud.refused("POST", variant, json.dumps(body)), variant
 
 
 class MemoryRelay:
