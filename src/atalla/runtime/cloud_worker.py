@@ -45,7 +45,13 @@ MAX_REQUEST_AGE_S = 300
 MAX_RESPONSE = 4_000_000
 FRAME = 200_000
 POLL_ACTIVE_S, POLL_IDLE_S, BEAT_S = 0.4, 2.0, 10.0
-EXCLUDED = {"session/rotate"}
+EXCLUDED = {"session_rotate"}   # canonical names (see canonical_route)
+
+
+def canonical_route(route: str) -> str:
+    """The identity the runtime dispatches on: ``api.handler_for`` maps both ``/`` and ``-`` to ``_``, so every policy check
+    (allowlist, exclusions, destructive refusal) must compare this form and never the literal spelling."""
+    return route.replace("/", "_").replace("-", "_")
 
 
 class CloudError(Exception):
@@ -221,12 +227,13 @@ def allowed(method: str, path: str) -> bool:
     from .api import Runtime
 
     match = ROUTE.match(path)
-    if method not in ("GET", "POST") or not match or match.group(1) in EXCLUDED:
+    if method not in ("GET", "POST") or not match:
         return False
-    route = match.group(1)
-    if (method, route) in (("POST", "chat/stream"), ("GET", "download")):
+    name = canonical_route(match.group(1))
+    if name in EXCLUDED:
+        return False
+    if (method, name) in (("POST", "chat_stream"), ("GET", "download")):
         return True
-    name = route.replace("/", "_").replace("-", "_")
     return name.isidentifier() and hasattr(Runtime, f"{method.lower()}_{name}")
 
 
@@ -234,7 +241,7 @@ def refused(method: str, path: str, body) -> str | None:
     """Direct destructive operations never travel the relay: freeing GPU memory or the model remotely goes through workflows/plan then workflows/start
     with the one-use confirmation, which re-checks the exact targets. Local Python callers of the SDK keep their own documented semantics."""
     match = ROUTE.match(path)
-    route = match.group(1) if match else ""
+    route = canonical_route(match.group(1)) if match else ""
     if method != "POST":
         return None
     try:
@@ -242,9 +249,9 @@ def refused(method: str, path: str, body) -> str | None:
     except ValueError:
         return None   # the runtime rejects invalid JSON itself
     payload = payload if isinstance(payload, dict) else {}
-    direct = (route == "workspace/shutdown" or route == "gpu/model/unload"
-              or (route == "workspace/model" and payload.get("action") == "unload")
-              or (route == "workspace/data" and payload.get("method") == "release"))
+    direct = (route == "workspace_shutdown" or route == "gpu_model_unload"
+              or (route == "workspace_model" and payload.get("action") == "unload")
+              or (route == "workspace_data" and payload.get("method") == "release"))
     return "freeing GPU memory remotely needs a confirmed plan: use workflows/plan, then workflows/start with its token" if direct else None
 
 
