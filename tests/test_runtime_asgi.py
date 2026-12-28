@@ -275,3 +275,23 @@ def test_disconnect_cancels_the_engine_even_while_a_token_step_is_blocked_and_fr
     assert status == 200                                           # the slot was released by the generator's own close, not another request's
     server.shutdown()
     server.server_close()
+
+
+def test_slow_chat_validation_does_not_block_health_or_other_requests(tmp_path):
+    server, guard = start("asgi", tmp_path, chat_engine=FakeInferenceEngine())
+    port = server.server_address[1]
+    from atalla.inference.transport import ChatService
+    real = ChatService.validate
+    ChatService.validate = lambda self, body: (time.sleep(1.5), real(self, body))[1]
+    try:
+        slow = threading.Thread(target=lambda: call(port, "POST", "/api/chat/stream", guard.token, body=chat_body("req-slow0001")))
+        slow.start()
+        time.sleep(0.3)
+        started = time.monotonic()
+        assert call(port, "GET", "/api/health", guard.token)[0] == 200
+        assert time.monotonic() - started < 1.0                      # the event loop stayed free while validation ran in a worker thread
+        slow.join(10)
+    finally:
+        ChatService.validate = real
+        server.shutdown()
+        server.server_close()

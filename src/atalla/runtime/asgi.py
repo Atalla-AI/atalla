@@ -155,8 +155,8 @@ def create_app(runtime: Runtime, guard: Guard, static: Path | None = None):
 
         service = runtime._chat()
         try:
-            chat_request = service.validate(body)
-            service.acquire(chat_request.request_id)
+            chat_request = await run_in_threadpool(service.validate, body)      # reads dataset metadata and the schema: blocking, never on the loop
+            await run_in_threadpool(service.acquire, chat_request.request_id)
         except ChatError as error:
             return fail(request, error.status, str(error))
         frames = service.stream(chat_request)
