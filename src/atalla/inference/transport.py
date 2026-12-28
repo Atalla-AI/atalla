@@ -40,6 +40,35 @@ class ChatError(Exception):
         self.status = status
 
 
+class _Frames:
+    """The frame iterator plus the guarantee a bare generator cannot give: closing a generator that never started runs none of its code,
+    so its `finally` (which frees the one generation slot) would never run. Here, closing before the first frame frees the slot itself."""
+
+    def __init__(self, service: "ChatService", frames: Iterator[bytes]):
+        self._service, self._frames, self._started, self._done = service, frames, False, False
+        self._guard = threading.Lock()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> bytes:
+        self._started = True
+        return next(self._frames)
+
+    def close(self) -> None:
+        with self._guard:
+            if self._done:
+                return
+        self._frames.close()        # raises ValueError while another thread is inside the generator: nothing is marked, the caller retries
+        with self._guard:
+            if self._done:
+                return
+            self._done = True
+            never_ran = not self._started
+        if never_ran:
+            self._service._slot.release()
+
+
 class ChatService:
     def __init__(self, engine: Engine | None = None, workspace_id: str = "default",
                  context_provider: Callable[[list[str]], str] | None = None):
@@ -133,8 +162,11 @@ class ChatService:
                 self._seen.pop(request_id, None)
             raise ChatError(429, "another generation is running")
 
-    def stream(self, request: ChatRequest) -> Iterator[bytes]:
-        """Yield SSE frames. The caller must have called `acquire()`; the slot is released when the generator ends or is closed."""
+    def stream(self, request: ChatRequest) -> "_Frames":
+        """SSE frames. The caller must have called `acquire()`; the slot is released when the stream ends or is closed, even if it was never iterated."""
+        return _Frames(self, self._frames(request))
+
+    def _frames(self, request: ChatRequest) -> Iterator[bytes]:
         seq = 0
         provenance = "UNVERIFIED"
         try:

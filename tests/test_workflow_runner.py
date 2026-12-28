@@ -455,3 +455,43 @@ def test_a_key_reused_with_a_different_workflow_is_rejected_and_the_same_spec_re
         r.start(BY_ID["keep-revenue-by-region"], key="shared")
     assert r.start(BY_ID["revenue-by-region"], key="shared") is first          # same key and spec: the same execution, nothing runs twice
     assert gpu.calls.count("aggregate") == 1
+
+
+def _race(r, specs, key):
+    """Start `specs` at once on one key; every start reaches the final decision together (the object listing is the barrier)."""
+    barrier = threading.Barrier(len(specs))
+    real = r.session.objects
+    def gated():
+        try:
+            barrier.wait(timeout=5)
+        except threading.BrokenBarrierError:
+            pass
+        return real()
+    r.session.objects = gated
+    results = [None] * len(specs)
+    def go(i, wid):
+        try:
+            results[i] = r.start(BY_ID[wid], key=key, wait=False)
+        except W.WorkflowError as error:
+            results[i] = error
+    threads = [threading.Thread(target=go, args=(i, w)) for i, w in enumerate(specs)]
+    [t.start() for t in threads]; [t.join(10) for t in threads]
+    return results
+
+
+def test_two_different_specs_racing_on_one_unused_key_start_only_one():
+    r, _ = runner()
+    a, b = ANALYZE[0], ANALYZE[1]
+    results = _race(r, [a, b], "shared-key")
+    started = [x for x in results if isinstance(x, W.Execution)]
+    refused = [x for x in results if isinstance(x, W.WorkflowError)]
+    assert len(started) == 1 and len(refused) == 1 and "different workflow" in str(refused[0])
+    assert len(r.list()) == 1
+    started[0].done.wait(10)
+
+
+def test_the_same_spec_racing_on_one_key_returns_one_execution():
+    r, _ = runner()
+    results = _race(r, [ANALYZE[0], ANALYZE[0]], "same-key")
+    assert all(isinstance(x, W.Execution) for x in results) and results[0] is results[1] and len(r.list()) == 1
+    results[0].done.wait(10)
