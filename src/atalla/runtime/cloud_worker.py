@@ -433,8 +433,11 @@ def serve(code: str, workspace: str = f"{ROOT}/workspace", stop: threading.Event
     # a persistent session on this host owns the model: chat uses it. Without one, the worker behaves as before.
     session = GpuSession(os.environ.get("ATALLA_SESSION_ROOT", DEFAULT_ROOT))
     engine = SessionChatEngine(session) if session.alive() else PairChatEngine(bridge, "Qwen/Qwen3.5-4B")
-    server, guard = create_server(workspace, port=0, chat_engine=engine, bridge=bridge, session=session)
+    backend = os.environ.get("ATALLA_RUNTIME_SERVER", "legacy")   # 'asgi' needs the runtime-api extra; the default stays the stdlib server
+    server, guard = create_server(workspace, port=0, chat_engine=engine, bridge=bridge, session=session, backend=backend)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    if hasattr(server, "wait_ready") and not server.wait_ready():
+        raise CloudError("the ASGI runtime did not become ready")
     try:
         worker = Worker(relay, Seal(connect), server.server_address[1], guard.token)
         return worker.run({"schema": SCHEMA, "sdk": __version__}, state=state, stop=stop)

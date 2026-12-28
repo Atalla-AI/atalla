@@ -439,6 +439,30 @@ class Runtime:
         return self.workspace.decide(body["run_id"], body["node_id"], body["row_id"], body["decision"])
 
 
+def http_error(error: Exception) -> tuple[int, str, list | None]:
+    """One mapping from runtime exceptions to (status, message, problems), shared by the legacy handler and the ASGI adapter."""
+    if isinstance(error, ChatHttpError):
+        return error.status, str(error), None
+    if isinstance(error, PipelineValidationError):
+        return HTTPStatus.UNPROCESSABLE_ENTITY, str(error), error.problems
+    if isinstance(error, SecurityError):
+        return HTTPStatus.FORBIDDEN, str(error), None
+    if isinstance(error, ConflictError):
+        return HTTPStatus.CONFLICT, str(error), None
+    if isinstance(error, AtallaError):
+        return HTTPStatus.BAD_REQUEST, str(error), None
+    if isinstance(error, (KeyError, TypeError, ValueError)):
+        return HTTPStatus.BAD_REQUEST, f"bad request: {error}", None
+    print(f"runtime error: {type(error).__name__}: {error}", file=sys.stderr)   # never leak a traceback to the browser
+    return HTTPStatus.INTERNAL_SERVER_ERROR, "internal error", None
+
+
+def handler_for(runtime: Runtime, method: str, path: str):
+    """The Runtime method that serves ``/api/<route>`` (same lookup for every server backend), or None."""
+    name = path.removeprefix("/api/").replace("/", "_").replace("-", "_")
+    return getattr(runtime, f"{method}_{name}", None) if name.isidentifier() else None
+
+
 def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "atalla-runtime"
@@ -566,25 +590,12 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
                 return self._error(HTTPStatus.UNAUTHORIZED, "missing or invalid session token")
             try:
                 action()
-            except ChatHttpError as error:
-                self._error(error.status, str(error))
-            except PipelineValidationError as error:
-                self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(error), error.problems)
-            except SecurityError as error:
-                self._error(HTTPStatus.FORBIDDEN, str(error))
-            except ConflictError as error:
-                self._error(HTTPStatus.CONFLICT, str(error))
-            except AtallaError as error:
-                self._error(HTTPStatus.BAD_REQUEST, str(error))
-            except (KeyError, TypeError, ValueError) as error:
-                self._error(HTTPStatus.BAD_REQUEST, f"bad request: {error}")
-            except Exception as error:  # never leak a traceback to the browser
-                print(f"runtime error: {type(error).__name__}: {error}", file=sys.stderr)
-                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "internal error")
+            except Exception as error:
+                status, message, problems = http_error(error)
+                self._error(status, message, problems)
 
         def _dispatch(self, method, path, argument):
-            name = path.removeprefix("/api/").replace("/", "_").replace("-", "_")
-            handler = getattr(runtime, f"{method}_{name}", None) if name.isidentifier() else None
+            handler = handler_for(runtime, method, path)
             if handler is None:
                 return self._error(HTTPStatus.NOT_FOUND, "no such endpoint")
             self._json(HTTPStatus.OK, handler(argument))
@@ -620,8 +631,15 @@ def make_handler(runtime: Runtime, guard: Guard, static: Path | None):
 
 
 def create_server(workspace_root, port: int = 8765, static: str | None = None,
-                  allow_origins: tuple[str, ...] = (), chat_engine=None, bridge=None, session=None):
-    """Bind to loopback only. Returns ``(server, guard)``. `chat_engine` (optional) is an atalla.inference Engine; without one the chat status is OFFLINE."""
+                  allow_origins: tuple[str, ...] = (), chat_engine=None, bridge=None, session=None, backend: str = "legacy"):
+    """Bind to loopback only. Returns ``(server, guard)``. `chat_engine` (optional) is an atalla.inference Engine; without one the chat status is OFFLINE.
+    ``backend="asgi"`` serves the same Runtime through the FastAPI adapter (needs the ``runtime-api`` extra); the default is the stdlib server."""
+    if backend == "asgi":
+        from .asgi import create_asgi_server
+
+        return create_asgi_server(workspace_root, port, static, allow_origins, chat_engine, bridge, session)
+    if backend != "legacy":
+        raise ValueError("backend must be 'legacy' or 'asgi'")
     server = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     guard = Guard(server.server_address[1], allow_origins)
     chat = None
