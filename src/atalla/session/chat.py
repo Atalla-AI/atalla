@@ -38,8 +38,10 @@ class SessionChatEngine:
         if not model:
             return RuntimeHealth(state="OFFLINE", provenance="UNVERIFIED", detail="the session has no model loaded")
         # Studio picks the served model from the start of this text
+        served = model.get("model_id") or self.model_id
         return RuntimeHealth(state="READY", provenance=model.get("provenance", "UNVERIFIED"), backend="vllm",
-                             detail=f"{model.get('model_id') or self.model_id} in persistent session {status['session_id']}")
+                             detail=f"{served} in persistent session {status['session_id']}",
+                             model_id=served, revision=model.get("revision"), session_id=status.get("session_id"))
 
     def load(self) -> dict:
         try:

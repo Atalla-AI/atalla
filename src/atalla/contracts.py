@@ -95,7 +95,8 @@ def definitions() -> dict[str, dict]:
     d["ExecutionCancelRequest"] = _obj({"id": {"type": "string", "minLength": 1}}, ["id"])
     d["ExecutionList"] = _obj({"executions": {"type": "array", "items": ref("ExecutionStatus")}}, ["executions"])
     d["AckRequest"] = _obj({"project": {"type": "string"}, "run": {"type": "string"}, "seq": {"type": "integer", "minimum": 0}}, ["project", "run", "seq"])
-    d["ChatStatusEvent"] = _obj({**stream, "state": {"type": "string"}, "backend": {"type": "string"}}, ["schema", "seq", "state"])
+    d["ChatStatusEvent"] = _obj({**stream, "state": {"type": "string"}, "backend": {"type": ["string", "null"]},
+                                   "served_model": {"type": ["object", "null"]}, "chat": _obj({"ready": {"type": "boolean"}, "reason": {"type": ["string", "null"]}}, ["ready"])}, ["schema", "seq", "state"])
     d["ChatDeltaEvent"] = _obj({**stream, "index": {"type": "integer", "minimum": 0}, "text": {"type": "string"}}, ["schema", "seq", "text"])
     d["ChatProposalEvent"] = _obj({**stream, "proposal": {"type": "object"}}, ["schema", "seq", "proposal"])
     d["ChatErrorEvent"] = _obj({**stream, "code": {"type": "string"}, "message": {"type": "string", "maxLength": 300}}, ["schema", "seq", "message"])
