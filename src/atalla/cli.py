@@ -275,6 +275,7 @@ def serve_command(
     molab_overlay: Annotated[Optional[str], typer.Option("--molab-overlay", help="RAPIDS overlay folder on the notebook host (absolute, under /marimo).")] = None,
     molab_extra_overlay: Annotated[Optional[list[str]], typer.Option("--molab-extra-overlay", help="Further overlay folders on the notebook host.")] = None,
     open_studio: Annotated[bool, typer.Option("--open", help="Open the connect link for the first --allow-origin Studio in the default browser.")] = False,
+    server_backend: Annotated[str, typer.Option("--server", help="HTTP backend: 'legacy' (stdlib, default) or 'asgi' (FastAPI + uvicorn; pip install 'atalla-ai[runtime-api]').")] = "legacy",
 ):
     """Start the runtime API on 127.0.0.1 and print a one-time session link."""
     from .exceptions import EngineUnavailableError
@@ -303,7 +304,13 @@ def serve_command(
         pass
     elif engine is not None:
         typer.echo("chat: MOCKED engine enabled (not a model)" if (mock_chat or chat_engine == "mock") else "chat: real vLLM engine loaded (replies are UNVERIFIED until evidence)")
-    server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()), chat_engine=engine, bridge=bridge)
+    if server_backend not in ("legacy", "asgi"):
+        raise typer.BadParameter("--server must be legacy or asgi")
+    try:
+        server, guard = create_server(workspace, port, frontend, tuple(allow_origin or ()), chat_engine=engine, bridge=bridge, backend=server_backend)
+    except ImportError:
+        typer.echo("The ASGI backend needs FastAPI and uvicorn: pip install 'atalla-ai[runtime-api]'. The default --server legacy needs nothing extra.")
+        raise typer.Exit(2) from None
     guard.on_rotate = lambda token: typer.echo(f"Session token rotated (signed out in Studio). New session token: {token}")
     typer.echo(f"Atalla runtime on http://127.0.0.1:{port} (workspace {workspace})")
     if frontend:
