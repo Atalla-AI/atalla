@@ -325,3 +325,24 @@ def test_routes_refuse_unconfirmed_destructive_and_bad_input(tmp_path):
     plan = rt.post_workflows_plan({"workflow": BY_ID["unload-qwen-model"]})
     done = rt.post_workflows_start({"workflow": BY_ID["unload-qwen-model"], "key": "u2", "confirmation": plan["token"]})
     assert done["execution_id"]
+
+
+def test_route_replies_conform_to_the_openapi_components(tmp_path):
+    import time
+
+    import jsonschema
+
+    from atalla import contracts
+    doc = contracts.openapi()
+    check = lambda name, value: jsonschema.Draft202012Validator({"$ref": f"#/components/schemas/{name}", "components": doc["components"]}).validate(json.loads(json.dumps(value)))  # noqa: E731
+    rt, gpu = runtime_with_session(tmp_path)
+    check("WorkflowPlanRequest", {"workflow": BY_ID["revenue-by-region"]})
+    check("WorkflowPlan", rt.post_workflows_plan({"workflow": BY_ID["free-studio-scratch-objects"]}))
+    body = {"workflow": BY_ID["revenue-by-region"], "key": "oa1", "track": "online"}
+    check("WorkflowStartRequest", body)
+    started = rt.post_workflows_start(body)
+    check("ExecutionStatus", started)
+    time.sleep(0.3)
+    check("ExecutionList", rt.get_workflows_list({}))
+    check("ExecutionStatus", rt.post_workflows_cancel({"id": started["execution_id"]}))
+    check("ExecutionCancelRequest", {"id": started["execution_id"]})

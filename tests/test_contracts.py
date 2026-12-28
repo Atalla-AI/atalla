@@ -75,3 +75,47 @@ def test_operations_come_from_the_registry_export():
     from atalla.core.registry import OPERATIONS
     exported = json.loads((ROOT / "schemas" / "operations.json").read_text())["operations"]
     assert sorted(o["name"] for o in exported) == sorted(OPERATIONS)
+
+
+# -- runtime OpenAPI ------------------------------------------------------------------------------------------------------------------
+def test_openapi_lists_exactly_the_runtime_handlers_and_the_relay_allowlist():
+    from atalla.runtime import cloud_worker
+    from atalla.runtime.api import Runtime
+    handlers = {(n.split("_", 1)[0].upper(), n.split("_", 1)[1]) for n in dir(Runtime) if n.startswith(("get_", "post_"))}
+    listed = {(m, r.replace("/", "_").replace("-", "_")) for (m, r) in contracts.ROUTES}
+    assert handlers | {("POST", "chat_stream"), ("GET", "download")} == listed, handlers ^ listed
+    for (method, route), (_, _, remote) in contracts.ROUTES.items():
+        assert cloud_worker.allowed(method, route) == (remote != "excluded"), route
+
+
+def test_openapi_is_valid_and_every_ref_resolves():
+    import json
+    import re
+    doc = contracts.openapi()
+    text = json.dumps(doc)
+    for ref in set(re.findall(r'#/components/schemas/(\w+)', text)):
+        assert ref in doc["components"]["schemas"], ref
+    assert "#/definitions" not in text and doc["openapi"].startswith("3.1")
+    try:
+        import openapi_spec_validator
+    except ImportError:
+        return
+    openapi_spec_validator.validate(doc)
+
+
+def test_typed_routes_validate_real_runtime_replies(tmp_path):
+    import jsonschema
+    from atalla.runtime.api import Runtime
+    from atalla.runtime.workspace import Workspace
+    doc = contracts.openapi()
+    schema = {"$ref": "#/components/schemas/HealthReply", "components": doc["components"]}
+    jsonschema.Draft202012Validator(schema).validate(Runtime(Workspace(tmp_path)).get_health({}))
+    for (method, route), (request, response, _) in contracts.ROUTES.items():
+        op = doc["paths"][f"/api/{route}"][method.lower()]
+        assert op["x-atalla-typed"] == bool(request or response)
+    assert sum(1 for v in contracts.ROUTES.values() if v[0] or v[1]) >= 9
+
+
+def test_openapi_committed_file_is_generated():
+    from pathlib import Path
+    assert (Path(__file__).resolve().parents[1] / "schemas" / "runtime-openapi.json").read_text() == contracts.render_openapi()
