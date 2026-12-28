@@ -70,8 +70,26 @@ class ChatService:
         ]
         if self.engine is not None and health["provenance"] != "MOCKED":
             providers = providers[1:]
+        served = self._served(health)
         return {"schema": EVENT_SCHEMA, **health, "workspace_id": self.workspace_id, "models": listed, "providers": providers,
+                "served_model": served, "chat": self._chat_readiness(health, served),
                 "tools": {name: {"arguments": list(spec.arguments), "mutating": spec.mutating} for name, spec in tools.TOOLS.items()}}
+
+    def _served(self, health: dict) -> dict | None:
+        """What the engine is serving right now. The allowlist is policy; this is the loaded model, reported by the engine itself."""
+        if self.engine is None or health.get("state") != "READY" or not health.get("model_id"):
+            return None
+        return {"model_id": health["model_id"], "revision": health.get("revision"), "backend": health.get("backend"),
+                "session_id": health.get("session_id"), "provenance": health["provenance"], "on_allowlist": health["model_id"] in models.allowed_models()}
+
+    def _chat_readiness(self, health: dict, served: dict | None) -> dict:
+        if self.engine is None or health.get("state") != "READY":
+            return {"ready": False, "reason": "offline" if health.get("state") == "OFFLINE" else str(health.get("state", "unavailable")).lower()}
+        if served is None:
+            return {"ready": True, "reason": None}   # an engine that does not name its model (the mock): requests are checked against the allowlist only
+        if not served["on_allowlist"]:
+            return {"ready": False, "reason": "served_model_not_on_allowlist"}
+        return {"ready": True, "reason": None}
 
     # --- chat stream -------------------------------------------------------------------------------------------------------------------
     def validate(self, body: dict) -> ChatRequest:
@@ -85,6 +103,9 @@ class ChatService:
             raise ChatError(422, "model is not on the Atalla allowlist")
         if self.engine is None:
             raise ChatError(503, "no inference backend is configured (OFFLINE)")
+        served = self._served(self.engine.health().model_dump(exclude={"schema_version"}))
+        if served is not None and served["model_id"] != request.model_id:
+            raise ChatError(409, "the requested model is not the model this session is serving; nothing was loaded")
         self._with_context(request)  # an unknown dataset is refused before the request id is used
         with self._lock:
             if request.request_id in self._seen:

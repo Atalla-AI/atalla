@@ -65,6 +65,9 @@ class RuntimeHealth(_Model):
     provenance: Provenance
     backend: str | None = None
     detail: str = ""
+    model_id: str | None = None      # the model the engine is actually serving now (structured; `detail` stays free text)
+    revision: str | None = None
+    session_id: str | None = None
 
 
 class ToolProposal(_Model):

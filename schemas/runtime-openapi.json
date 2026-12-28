@@ -222,7 +222,28 @@
     "additionalProperties": true,
     "properties": {
      "backend": {
-      "type": "string"
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "chat": {
+      "additionalProperties": true,
+      "properties": {
+       "ready": {
+        "type": "boolean"
+       },
+       "reason": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "ready"
+      ],
+      "type": "object"
      },
      "provenance": {
       "type": "string"
@@ -236,6 +257,12 @@
      "seq": {
       "minimum": 0,
       "type": "integer"
+     },
+     "served_model": {
+      "type": [
+       "object",
+       "null"
+      ]
      },
      "state": {
       "type": "string"
@@ -8176,5 +8203,5 @@
    }
   }
  ],
- "x-atalla-contract-digest": "1067c26c0f9745fe9d51e6bbcd5cd9fd50d85346d4bfcaab70aa4e0cfa83a83e"
+ "x-atalla-contract-digest": "4d26c97cb4e3f0e0c947cb011aa0f1ae2343218d8f22cc65c727c77603ba631d"
 }
