@@ -8,7 +8,11 @@ table rows, report bodies, file names, prompts or completions.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import hashlib
+import threading
+import secrets
 import os
 import re
 from pathlib import Path
@@ -74,24 +78,48 @@ def read_ack(directory: Path) -> int:
         return 0
 
 
+_ACK_LOCKS: dict[str, threading.Lock] = {}
+_ACK_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_lock(directory: Path) -> threading.Lock:
+    with _ACK_LOCKS_GUARD:
+        return _ACK_LOCKS.setdefault(str(Path(directory).resolve()), threading.Lock())
+
+
 def write_ack(directory: Path, seq: int, last_seq: int) -> int:
-    """Monotonic: an acknowledgement never goes backwards and never passes the journal."""
+    """Monotonic and atomic: an acknowledgement never goes backwards and never passes the journal, whichever thread or process
+    sends it first. The read-compare-write runs under a per-run thread lock plus an advisory file lock (other processes)."""
     if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
         raise TrackingError("seq must be a non-negative integer")
     if seq > last_seq:
         raise TrackingError(f"cannot acknowledge seq {seq}: the journal has {last_seq} event(s)")
-    current = read_ack(directory)
-    if seq <= current:
-        return current
-    target = Path(directory) / ACK_FILE
-    temporary = target.with_suffix(f".{os.getpid()}.tmp")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        json.dump({"acked_seq": seq}, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, target)
-    return seq
+    directory = Path(directory)
+    with _thread_lock(directory):
+        lock_fd = os.open(directory / ".ack.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            current = read_ack(directory)
+            if seq <= current:
+                return current
+            target = directory / ACK_FILE
+            temporary = directory / f".{ACK_FILE}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp"   # unique per writer
+            try:
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as handle:
+                    json.dump({"acked_seq": seq}, handle)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, target)
+            except BaseException:
+                try:
+                    os.unlink(temporary)    # a failed write leaves no litter and the old acknowledgement intact; the caller may retry
+                except OSError:
+                    pass
+                raise
+            return seq
+        finally:
+            os.close(lock_fd)
 
 
 def sync_view(directory: Path, manifest: dict, events: int) -> dict:
@@ -111,7 +139,16 @@ def _pick(data, keys):
     return {k: data[k] for k in keys if isinstance(data, dict) and k in data and (data[k] is None or isinstance(data[k], (str, bool) + _NUM))}
 
 
-def project_event(event: dict) -> dict:
+def _label(data, labels: bool) -> dict:
+    """Object and file names are not mirrored by default: a name may be derived from a file name or path. Studio gets a stable hash
+    to correlate by; the plain name travels only for runs started with the explicit ``share-labels`` tag."""
+    name = data.get("name") if isinstance(data, dict) else None
+    if not isinstance(name, str):
+        return {}
+    return {"name": name} if labels else {"name_sha256": hashlib.sha256(name.encode()).hexdigest()[:16]}
+
+
+def project_event(event: dict, labels: bool = False) -> dict:
     """The part of one journal event Studio may mirror. Every event is kept (so sequence numbers stay contiguous); its payload may be reduced."""
     kind, data = event.get("kind"), event.get("data")
     out: dict | None
@@ -126,16 +163,16 @@ def project_event(event: dict) -> dict:
         for key in ("inputs", "outputs"):
             refs = (data or {}).get(key)
             if isinstance(refs, list):
-                out[key] = [_pick(r, ("id", "name", "version", "kind", "rows")) for r in refs[:8] if isinstance(r, dict)]
+                out[key] = [{**_pick(r, ("id", "version", "kind", "rows")), **_label(r, labels)} for r in refs[:8] if isinstance(r, dict)]
     elif kind == "step":
         out = _pick(data, ("node", "op", "state", "seconds", "workflow"))
     elif kind == "pipeline" and isinstance(data, dict):
         out = _pick(data, ("original_rows", "final_rows", "duplicates_removed", "rejected_total", "review_required", "pipeline_id", "pii_candidates"))
         out["steps"] = [_pick(s, ("node_id", "op", "backend", "rows_in", "rows_out", "rejected", "seconds", "duplicates")) for s in (data.get("steps") or [])[:50] if isinstance(s, dict)]
     elif kind == "table" and isinstance(data, dict):
-        out = {"name": data.get("name"), "columns": len(data.get("columns") or []), "row_count": len(data.get("rows") or [])}   # shape only, never the rows
+        out = {**_label(data, labels), "columns": len(data.get("columns") or []), "row_count": len(data.get("rows") or [])}   # shape only, never the rows
     elif kind == "artifact" and isinstance(data, dict):
-        out = _pick(data, ("name", "kind", "bytes", "sha256", "content_included"))   # no file name or path
+        out = {**_pick(data, ("kind", "bytes", "sha256", "content_included")), **_label(data, labels)}   # no file name or path
     else:
         out = None   # reports and unknown kinds are not mirrored
     return {"seq": event["seq"], "event_id": event["event_id"], "kind": kind, "step": event.get("step"), "ts": event.get("ts"), "mono": event.get("mono"),
@@ -191,7 +228,7 @@ def read_batch(root: Path, project: str, run_id: str, after: int = 0, limit: int
     limit = max(1, min(int(limit), MAX_BATCH))
     batch, size = [], 0
     for event in events[after:after + limit]:
-        item = projected = project_event(event)
+        item = projected = project_event(event, labels="share-labels" in (manifest.get("tags") or []))
         size += len(json.dumps(item, separators=(",", ":")))
         if batch and size > MAX_BATCH_BYTES:
             break
