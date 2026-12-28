@@ -230,6 +230,24 @@ def allowed(method: str, path: str) -> bool:
     return name.isidentifier() and hasattr(Runtime, f"{method.lower()}_{name}")
 
 
+def refused(method: str, path: str, body) -> str | None:
+    """Direct destructive operations never travel the relay: freeing GPU memory or the model remotely goes through workflows/plan then workflows/start
+    with the one-use confirmation, which re-checks the exact targets. Local Python callers of the SDK keep their own documented semantics."""
+    match = ROUTE.match(path)
+    route = match.group(1) if match else ""
+    if method != "POST":
+        return None
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except ValueError:
+        return None   # the runtime rejects invalid JSON itself
+    payload = payload if isinstance(payload, dict) else {}
+    direct = (route == "workspace/shutdown" or route == "gpu/model/unload"
+              or (route == "workspace/model" and payload.get("action") == "unload")
+              or (route == "workspace/data" and payload.get("method") == "release"))
+    return "freeing GPU memory remotely needs a confirmed plan: use workflows/plan, then workflows/start with its token" if direct else None
+
+
 class Worker:
     def __init__(self, relay, seal: Seal, port: int, token: str, clock=time.time):
         self.relay, self.seal, self.port, self.token, self.clock = relay, seal, port, token, clock
@@ -287,6 +305,9 @@ class Worker:
                 if not allowed(method, path):
                     return self._error(rid, 404, "this operation is not available in cloud mode")
                 body = request.get("body")
+                reason = refused(method, path, body)
+                if reason:
+                    return self._error(rid, 403, reason)
                 headers = {"Authorization": f"Bearer {self.token}"}
                 if method == "POST":
                     headers["Content-Type"] = "application/json"
