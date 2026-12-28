@@ -1971,6 +1971,60 @@
   "/api/datasets/preview": {
    "get": {
     "operationId": "get_datasets_preview",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "minimum": 0,
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 500,
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "column",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "op",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "value",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -2085,6 +2139,16 @@
   "/api/datasets/profile": {
    "get": {
     "operationId": "get_datasets_profile",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -2323,6 +2387,16 @@
   "/api/download": {
    "get": {
     "operationId": "get_download",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -2438,6 +2512,16 @@
   "/api/gpu/jobs": {
    "get": {
     "operationId": "get_gpu_jobs",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -3282,6 +3366,19 @@
   "/api/gpu/status": {
    "get": {
     "operationId": "get_gpu_status",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "refresh",
+      "required": false,
+      "schema": {
+       "enum": [
+        "1"
+       ],
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -3862,6 +3959,16 @@
   "/api/pipelines/history": {
    "get": {
     "operationId": "get_pipelines_history",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -4100,6 +4207,25 @@
   "/api/pipelines/revision": {
    "get": {
     "operationId": "get_pipelines_revision",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "revision",
+      "required": true,
+      "schema": {
+       "minimum": 0,
+       "type": "integer"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -4822,6 +4948,32 @@
   "/api/quality": {
    "get": {
     "operationId": "get_quality",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "label",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "text",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -4936,6 +5088,16 @@
   "/api/report": {
    "get": {
     "operationId": "get_report",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -5050,6 +5212,16 @@
   "/api/review": {
    "get": {
     "operationId": "get_review",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -6012,6 +6184,46 @@
   "/api/tracking/events": {
    "get": {
     "operationId": "get_tracking_events",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "project",
+      "required": true,
+      "schema": {
+       "pattern": "^[A-Za-z0-9._-]{1,64}$",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "pattern": "^[A-Za-z0-9._-]{1,64}$",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 200,
+       "minimum": 1,
+       "type": "integer"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -6726,6 +6938,16 @@
   "/api/workflows/status": {
    "get": {
     "operationId": "get_workflows_status",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {

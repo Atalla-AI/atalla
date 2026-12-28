@@ -119,3 +119,25 @@ def test_typed_routes_validate_real_runtime_replies(tmp_path):
 def test_openapi_committed_file_is_generated():
     from pathlib import Path
     assert (Path(__file__).resolve().parents[1] / "schemas" / "runtime-openapi.json").read_text() == contracts.render_openapi()
+
+
+def test_openapi_query_parameters_match_what_the_handlers_actually_read():
+    """Every query[...] (required) and query.get(...) (optional) in a GET handler is documented, with the right requiredness, and nothing else is."""
+    import re
+    from atalla.runtime import api
+    source = Path(api.__file__).read_text()
+    spec = contracts.openapi()
+    for match in re.finditer(r"    def (get_\w+)\(self, query\):(.*?)(?=\n    def |\nclass |\Z)", source, re.S):
+        name = match.group(1)[4:]
+        route = next((r for (m, r) in contracts.ROUTES if m == "GET" and r.replace("/", "_").replace("-", "_") == name), None)
+        if route is None:
+            continue
+        gets = set(re.findall(r'query\.get\(\s*"(\w+)"', match.group(2)))
+        required = set(re.findall(r'query\["(\w+)"\]', match.group(2))) - gets      # a read guarded by query.get(...) is optional
+        optional = gets
+        documented = {p["name"]: p["required"] for p in spec["paths"][f"/api/{route}"]["get"].get("parameters", [])}
+        assert {n for n, r in documented.items() if r} >= required, route
+        assert set(documented) == required | optional | ({"path"} if route == "download" else set()), route
+    events = {p["name"]: p for p in spec["paths"]["/api/tracking/events"]["get"]["parameters"]}
+    assert events["project"]["required"] and events["run"]["required"] and not events["after"]["required"] and events["limit"]["schema"]["default"] == 200
+    assert {p["name"] for p in spec["paths"]["/api/workflows/status"]["get"]["parameters"]} == {"id"}
