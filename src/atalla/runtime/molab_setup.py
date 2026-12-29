@@ -149,6 +149,7 @@ def start(overlay: str | None = None, root: Path = ROOT, command: list[str] | No
                 (root / "state.json").write_text(json.dumps({"state": "RUNNING", "started": time.time()}))
             process = subprocess.Popen(command or [sys.executable, "-u", str(Path(__file__).resolve()), "addon" if addon_only else "run", str(target), str(root)],
                                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                       env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},   # an overlay on the caller's path would look like a platform change
                                        pass_fds=(guard.fileno(),))   # the child holds the lock until it exits
         (root / "pid").write_text(str(process.pid))
     return {"started": True, **status(overlay, root), "state": "READY" if addon_only else "INSTALLING"}

@@ -144,3 +144,16 @@ def test_the_cucim_addon_is_optional_pinned_and_added_to_a_ready_environment(tmp
     assert S.status(ready, root)["extras"] == [str(tmp_path / "cucim")]
     time.sleep(1)
     assert S.start(ready, root, command=["false"])["started"] is False
+
+
+def test_the_installer_does_not_inherit_pythonpath(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "/somewhere/overlay")
+    seen = {}
+    real = subprocess.Popen
+
+    def spy(cmd, **kw):
+        seen["env"] = kw.get("env")
+        return real([sys.executable, "-c", "pass"], **{k: v for k, v in kw.items() if k != "env"})
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    S.start(str(tmp_path / "ov"), tmp_path / "root")
+    assert seen["env"] is not None and "PYTHONPATH" not in seen["env"]
