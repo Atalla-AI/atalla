@@ -47,7 +47,7 @@ MAX_RESPONSE = 4_000_000
 FRAME = 200_000
 POLL_ACTIVE_S, POLL_IDLE_S, BEAT_S = 0.4, 2.0, 10.0
 # Streamed answers: the first bytes leave at once; later small fragments are coalesced for at most STREAM_WINDOW_S or STREAM_FLUSH_BYTES.
-STREAM_WINDOW_S = float(os.environ.get("ATALLA_RELAY_WINDOW_S", "0.05"))
+STREAM_WINDOW_S = float(os.environ.get("ATALLA_RELAY_WINDOW_S", "0.1"))
 STREAM_FLUSH_BYTES = int(os.environ.get("ATALLA_RELAY_FLUSH_BYTES", "8192"))
 STREAM_QUEUE = 64   # bounded: a slow database makes the reader wait (backpressure to the runtime), never grow without limit
 EXCLUDED = {"session_rotate"}   # canonical names (see canonical_route)
@@ -227,6 +227,40 @@ class Relay:
         return json.loads(data or b"null")
 
 
+    def watch(self, wake: threading.Event, stop: threading.Event) -> None:
+        """Wake the worker the moment a request is written. This is a hint only: the polling loop still reads and authenticates every request,
+        so a dropped stream, an expired token or a refused listener costs latency, never correctness. Reconnects with bounded backoff."""
+        failures = 0
+        while not stop.is_set():
+            kind = http.client.HTTPSConnection if self._parts.scheme == "https" else http.client.HTTPConnection
+            connection = kind(self._parts.hostname, self._parts.port, timeout=75)
+            try:
+                query = self._namespace
+                if self.identity is not None:
+                    query = f"{query}{'&' if query else '?'}auth={quote(self.identity.token())}"
+                connection.request("GET", f"{self.base}/req.json{query}", headers={"Accept": "text/event-stream"})
+                response = connection.getresponse()
+                if response.status != 200 or "event-stream" not in (response.getheader("Content-Type") or ""):
+                    raise OSError(f"HTTP {response.status}")
+                failures, started, event = 0, time.monotonic(), ""
+                while not stop.is_set() and time.monotonic() - started < 45 * 60:   # tokens last an hour: reconnect before they expire
+                    line = response.readline()
+                    if not line:
+                        break
+                    text = line.decode("utf-8", "replace").strip()
+                    if text.startswith("event:"):
+                        event = text[6:].strip()
+                    elif text.startswith("data:") and event in ("put", "patch"):
+                        payload = text[5:].strip()
+                        if payload and '"data":null' not in payload.replace(" ", ""):
+                            wake.set()
+            except (OSError, http.client.HTTPException, ValueError, CloudError, PermissionError):
+                failures += 1
+            finally:
+                connection.close()
+            stop.wait(min(60, 0.5 * 2 ** min(failures, 7)) if failures else 0.2)
+
+
 def allowed(method: str, path: str) -> bool:
     """Only the typed routes the Atalla runtime implements."""
     from .api import Runtime
@@ -338,14 +372,14 @@ class Worker:
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        first = True
+        immediate = 4   # the first chunks (response head, first text) are never held back; the cap stops a stream without text from staying eager
         try:
             while rid not in self.aborted:
                 item = chunks.get()
                 if item is end:
                     break
                 pending, finished = [item], False
-                if not first:
+                if immediate <= 0:
                     deadline, size = time.monotonic() + STREAM_WINDOW_S, len(item)
                     while size < STREAM_FLUSH_BYTES:
                         wait = deadline - time.monotonic()
@@ -362,7 +396,7 @@ class Worker:
                         size += len(more)
                 self._emit(rid, seq, response.status, kind, b"".join(pending), False)
                 seq += 1
-                first = False
+                immediate = 0 if b"event: delta" in pending[0] or any(b"event: delta" in c for c in pending) else immediate - 1
                 if finished:
                     break
             if rid not in self.aborted:
@@ -433,6 +467,9 @@ class Worker:
     def run(self, info: dict, state=lambda **_: None, stop: threading.Event | None = None) -> str:
         stop = stop or threading.Event()
         last_beat, last_request, failures = 0.0, self.clock(), 0
+        wake = threading.Event()
+        if hasattr(self.relay, "watch"):
+            threading.Thread(target=self.relay.watch, args=(wake, stop), daemon=True).start()
         while not stop.is_set():
             try:
                 if self.clock() - last_beat >= BEAT_S:
@@ -454,7 +491,10 @@ class Worker:
                 stop.wait(min(30, failures))
                 continue
             busy = self.active or self.clock() - last_request < 60
-            stop.wait(POLL_ACTIVE_S if busy else POLL_IDLE_S)
+            wake.wait(POLL_ACTIVE_S if busy else POLL_IDLE_S)   # a written request ends an idle wait at once
+            wake.clear()
+            if stop.is_set():
+                break
         return "STOPPED"
 
 

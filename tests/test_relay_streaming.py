@@ -106,3 +106,13 @@ def test_multibyte_text_split_across_chunks_is_reassembled_bytewise():
     pieces = [(0, text[:2]), (0, text[2:5]), (0.001, text[5:9]), (0, text[9:])]
     worker._stream("req-stream-0006", Upstream(pieces), "text/event-stream", 0)
     assert b"".join(d for _, d in frames(relay, seal, "req-stream-0006")) == text
+
+
+def test_chunks_before_the_first_text_are_sent_without_waiting():
+    relay = TimedRelay(); seal, worker = make(relay)
+    head, text = b"event: meta\ndata: {}\n\n", b"event: delta\ndata: {\"text\": \"Hi\"}\n\n"
+    pieces = [(0, head), (0.02, text)] + [(0.001, b"event: delta\ndata: x\n\n")] * 30
+    t = time.monotonic(); worker._stream("req-stream-0007", Upstream(pieces), "text/event-stream", 0)
+    got = frames(relay, seal, "req-stream-0007")
+    assert got[0][1] == head and got[1][1] == text           # the first text is its own frame, written right after it arrived
+    assert relay.times[1] - t < 0.06
