@@ -14,9 +14,13 @@ Added
 - `python -m atalla.runtime.asgi_overlay TARGET`: builds an isolated overlay with only the pure-Python ASGI packages (fastapi, starlette, ...), never pydantic or
   other compiled packages the base environment owns; an existing folder is moved aside, not deleted.
 
+- `molab_setup.status()` no longer reports an overlay READY when its compiled libraries are gone. molab restores `/marimo` without `.so` files (every `.py`
+  and the package metadata survive, so the folder looked complete): the state is now UNTRUSTED with the reason. Install RAPIDS and other compiled
+  packages into a folder that is not synchronised (for example under `/tmp`); pure-Python overlays may stay under `/marimo`.
+
 Troubleshooting
 - `ModuleNotFoundError: No module named 'pydantic_core._pydantic_core'`: a folder on `PYTHONPATH` holds a copy of pydantic whose compiled
-  extension is missing or built for another Python, and it shadows the working one. Do not copy packages by hand; install with
+  extension is missing (molab restores `/marimo` without `.so` files after a restart), and it shadows the working one. Do not copy packages by hand; install with
   `pip install "atalla-ai[studio]"` into the notebook's environment, or remove the folder from `PYTHONPATH`.
 
 ## 0.1.0a20
