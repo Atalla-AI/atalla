@@ -27,6 +27,7 @@ import os
 import re
 import signal
 import subprocess
+import queue
 import sys
 import threading
 import time
@@ -45,6 +46,10 @@ MAX_REQUEST_AGE_S = 300
 MAX_RESPONSE = 4_000_000
 FRAME = 200_000
 POLL_ACTIVE_S, POLL_IDLE_S, BEAT_S = 0.4, 2.0, 10.0
+# Streamed answers: the first bytes leave at once; later small fragments are coalesced for at most STREAM_WINDOW_S or STREAM_FLUSH_BYTES.
+STREAM_WINDOW_S = float(os.environ.get("ATALLA_RELAY_WINDOW_S", "0.05"))
+STREAM_FLUSH_BYTES = int(os.environ.get("ATALLA_RELAY_FLUSH_BYTES", "8192"))
+STREAM_QUEUE = 64   # bounded: a slow database makes the reader wait (backpressure to the runtime), never grow without limit
 EXCLUDED = {"session_rotate"}   # canonical names (see canonical_route)
 
 
@@ -301,6 +306,72 @@ class Worker:
     def _error(self, rid: str, status: int, message: str, seq: int = 0) -> None:
         self._emit(rid, seq, status, "application/json", json.dumps({"error": message, "problems": [message]}).encode(), True)
 
+    def _stream(self, rid: str, response, kind: str, seq: int) -> int:
+        """Relay an event stream. A reader thread drains the runtime continuously (so a slow database write never stalls generation until the
+        bounded queue is full); the first chunk is sent immediately, later ones are coalesced for STREAM_WINDOW_S / STREAM_FLUSH_BYTES. Bytes are
+        passed through unchanged and in order, the terminal frame always follows every pending byte, and an abort stops both sides."""
+        chunks: queue.Queue = queue.Queue(maxsize=STREAM_QUEUE)
+        end = object()
+
+        def read() -> None:
+            try:
+                while rid not in self.aborted:
+                    chunk = response.read1(FRAME)
+                    if not chunk:
+                        break
+                    while rid not in self.aborted:
+                        try:
+                            chunks.put(chunk, timeout=0.5)
+                            break
+                        except queue.Full:
+                            continue
+            except (OSError, http.client.HTTPException, ValueError):
+                pass
+            finally:
+                while True:   # the consumer may have gone away on abort: never block forever on the sentinel
+                    try:
+                        chunks.put(end, timeout=0.5)
+                        return
+                    except queue.Full:
+                        if rid in self.aborted:
+                            return
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        first = True
+        try:
+            while rid not in self.aborted:
+                item = chunks.get()
+                if item is end:
+                    break
+                pending, finished = [item], False
+                if not first:
+                    deadline, size = time.monotonic() + STREAM_WINDOW_S, len(item)
+                    while size < STREAM_FLUSH_BYTES:
+                        wait = deadline - time.monotonic()
+                        if wait <= 0:
+                            break
+                        try:
+                            more = chunks.get(timeout=wait)
+                        except queue.Empty:
+                            break
+                        if more is end:
+                            finished = True
+                            break
+                        pending.append(more)
+                        size += len(more)
+                self._emit(rid, seq, response.status, kind, b"".join(pending), False)
+                seq += 1
+                first = False
+                if finished:
+                    break
+            if rid not in self.aborted:
+                self._emit(rid, seq, response.status, kind, b"", True)
+                seq += 1
+        finally:
+            reader.join(timeout=1)
+        return seq
+
     def _serve(self, rid: str, request: dict) -> None:
         with self._slots:
             connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=330)
@@ -322,13 +393,7 @@ class Worker:
                 response = connection.getresponse()
                 kind = response.getheader("Content-Type") or "application/octet-stream"
                 if kind.startswith("text/event-stream"):
-                    while rid not in self.aborted:
-                        chunk = response.read1(FRAME)
-                        self._emit(rid, seq, response.status, kind, chunk, not chunk)
-                        seq += 1
-                        if not chunk:
-                            break
-                        time.sleep(0.3)   # coalesce tokens: fewer database writes
+                    seq = self._stream(rid, response, kind, seq)
                     return None
                 data = response.read(MAX_RESPONSE + 1)
                 if len(data) > MAX_RESPONSE:

@@ -109,3 +109,32 @@ def test_chat_status_through_the_service_reports_the_served_model_only_when_the_
     with pytest.raises(Exception) as other:
         service.validate({"request_id": "req-adapt-0002", "workspace_id": "default", "model_id": "Qwen/Qwen3.5-4B", "messages": [{"role": "user", "content": "hi"}]})
     assert getattr(other.value, "status", None) == 409
+
+
+def test_token_count_is_delegated_to_the_engine_that_served_the_request():
+    _, fallback, _, engine = build()
+    engine._session_engine._tokens["req-adapt-0009"] = 17
+    assert engine.token_count("req-adapt-0009") == 17 and engine.token_count("req-unknown-0000") is None
+
+
+def test_briefing_is_built_once_per_ttl_and_shared_by_concurrent_requests():
+    import time as _t
+    from atalla.session import chat as chatmod
+    calls = []
+
+    class S(FakeSession):
+        def _request(self, name, params, timeout=0):
+            calls.append(name); _t.sleep(0.05); return {"objects": []}
+    session = S(); session.up = True
+    engine = chatmod.SessionChatEngine(session)
+    orig = chatmod.briefing; chatmod.briefing = lambda status, objects, model: "facts"
+    try:
+        status = session.status()
+        threads = [threading.Thread(target=engine._facts, args=(status, "m")) for _ in range(8)]
+        [t.start() for t in threads]; [t.join() for t in threads]
+        assert calls.count("objects") == 1
+        engine._facts_cache = (*engine._facts_cache[:2], 0.0, "stale")        # expired
+        engine._facts(status, "m"); assert calls.count("objects") == 2
+        engine._facts(status, "other"); assert calls.count("objects") == 3     # a different model never reuses it
+    finally:
+        chatmod.briefing = orig

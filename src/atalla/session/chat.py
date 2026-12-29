@@ -29,6 +29,21 @@ class SessionChatEngine:
         self._cancelled: set[str] = set()
         self._finished: dict[str, str] = {}
         self._tokens: dict[str, int] = {}
+        self._facts_lock = threading.Lock()
+        self._facts_cache: tuple | None = None   # (session_id, model_id, expires, text)
+
+    FACTS_TTL_S = 5.0   # names and shapes only, never figures: a numerical question is answered from workflow evidence, not from this text
+
+    def _facts(self, status: dict, model_id: str) -> str:
+        """The session briefing, built once per (session, model) per TTL: one lock so concurrent requests share a single objects() call."""
+        key = (status.get("session_id"), model_id)
+        with self._facts_lock:
+            hit = self._facts_cache
+            if hit and hit[:2] == key and hit[2] > time.monotonic():
+                return hit[3]
+            text = CHAT_PROMPT + briefing(status, self.session._request("objects", {}, timeout=15), model_id)
+            self._facts_cache = (*key, time.monotonic() + self.FACTS_TTL_S, text)
+            return text
 
     def health(self) -> RuntimeHealth:
         try:
@@ -56,7 +71,7 @@ class SessionChatEngine:
         except SessionError as error:
             raise EngineUnavailableError(error.message) from None
 
-    def _messages(self, request: ChatRequest) -> list[dict]:
+    def _messages(self, request: ChatRequest, status: dict | None = None) -> list[dict]:
         """One system message (session facts, then any dataset note) followed by the newest turns that fit."""
         messages = [{"role": m.role, "content": m.content} for m in request.messages]
         notes = [m["content"] for m in messages if m["role"] == "system"]
@@ -66,9 +81,9 @@ class SessionChatEngine:
         while len(turns) > 1 and turns[0]["role"] != "user":
             turns.pop(0)
         try:
-            status = self.session.status()
+            status = status or self.session.status()
             model_id = (status.get("model") or {}).get("model_id") or self.model_id
-            facts = CHAT_PROMPT + briefing(status, self.session._request("objects", {}, timeout=15), model_id)
+            facts = self._facts(status, model_id)
         except SessionError:
             facts = None   # a busy data worker must not block the chat
         system = "\n\n".join([*([facts] if facts else []), *notes])
@@ -76,11 +91,12 @@ class SessionChatEngine:
 
     def stream(self, request: ChatRequest) -> Iterator[ChatDelta]:
         items: queue.Queue = queue.Queue()
-        messages = self._messages(request)
-        try:   # the label comes from the model worker's own report for the model it actually serves
-            label = (self.session.status().get("model") or {}).get("provenance") or "UNVERIFIED"
+        try:   # one status call serves both the briefing and the label (the model worker's own report for the model it serves)
+            status = self.session.status()
+            label = (status.get("model") or {}).get("provenance") or "UNVERIFIED"
         except SessionError:
-            label = "UNVERIFIED"
+            status, label = None, "UNVERIFIED"
+        messages = self._messages(request, status)
         label = label if label in ("MOCKED", "GPU_VALIDATED", "UNVERIFIED") else "UNVERIFIED"
 
         def run() -> None:
@@ -186,6 +202,13 @@ class AdaptiveEngine:
 
     def was_cancelled(self, request_id: str) -> bool:
         return any(getattr(e, "was_cancelled", lambda _r: False)(request_id) for e in (self._session_engine, self.fallback))
+
+    def token_count(self, request_id: str):
+        for e in (self._session_engine, self.fallback):
+            count = getattr(e, "token_count", lambda _r: None)(request_id)
+            if count is not None:
+                return count
+        return None
 
     def finish_reason(self, request_id: str):
         for e in (self._session_engine, self.fallback):
