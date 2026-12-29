@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0a21
 
 Added
 - `atalla.login(code, backend="asgi"|"legacy")`: the backend is chosen explicitly and never swapped silently. Before a running Studio worker is

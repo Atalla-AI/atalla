@@ -4,7 +4,7 @@ from .builder import Pipeline
 from .datasets.ingestion import Dataset
 from .exceptions import AtallaError
 
-__version__ = "0.1.0a20"
+__version__ = "0.1.0a21"
 __all__ = ["Dataset", "Pipeline", "AtallaError", "__version__", "login", "logout", "status", "init", "pairing"]
 
 
