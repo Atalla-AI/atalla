@@ -11,6 +11,9 @@ Added
 - Relay streaming: the first text leaves at once and later fragments are coalesced for 100 ms (was a 0.3 s sleep per chunk); a streaming listener
   wakes an idle worker as soon as a request is written; one briefing per 5 s per session; exact token counts through the adaptive engine.
 
+- `python -m atalla.runtime.asgi_overlay TARGET`: builds an isolated overlay with only the pure-Python ASGI packages (fastapi, starlette, ...), never pydantic or
+  other compiled packages the base environment owns; an existing folder is moved aside, not deleted.
+
 Troubleshooting
 - `ModuleNotFoundError: No module named 'pydantic_core._pydantic_core'`: a folder on `PYTHONPATH` holds a copy of pydantic whose compiled
   extension is missing or built for another Python, and it shadows the working one. Do not copy packages by hand; install with
