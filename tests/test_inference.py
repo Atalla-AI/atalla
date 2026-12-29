@@ -193,11 +193,11 @@ def test_transformers_import_loads_no_heavy_runtime():
     assert out.stdout.strip() == "[]", out.stderr
 
 
-def test_qwen35_27b_fp8_is_a_candidate_not_a_validated_model():
+def test_qwen35_27b_fp8_is_admitted_for_vllm_only():
     model = "Qwen/Qwen3.5-27B-FP8"
     assert model in models.allowed_models()
     assert len(models.pinned_revision(model)) == 40
     info = models.model_info(model, models.pinned_revision(model))
-    assert info.license == "apache-2.0" and info.validated_backends == ()
+    assert info.license == "apache-2.0" and info.validated_backends == ("vllm",)   # 2026-12-29 evidence, see models.py
     assert models.engine_args(model) == {"language_model_only": True}
     assert models.chat_template_kwargs(model) == {"enable_thinking": False}

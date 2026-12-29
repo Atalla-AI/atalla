@@ -376,6 +376,8 @@ def test_candidate_model_stays_unverified_even_on_an_admitted_build(monkeypatch)
     from atalla.inference import models
 
     candidate = "Qwen/Qwen3.5-27B-FP8"
+    assert models.validated_on(candidate, "vllm")      # admitted 2026-12-29; this test needs a model WITHOUT evidence, so the entry is stripped here
+    monkeypatch.setitem(models._CANDIDATES, candidate, {**models._CANDIDATES[candidate], "validated_backends": ()})
     assert not models.validated_on(candidate, "vllm")
     e = _gated_engine(monkeypatch, candidate, models.pinned_revision(candidate))
     e.load()

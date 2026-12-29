@@ -20,10 +20,13 @@ _CANDIDATES = {
                         "engine_args": {"language_model_only": True},
                         "chat_template_kwargs": {"enable_thinking": False}},
     # Qwen3.5-27B-FP8 (official block-wise FP8, 30.9 GB of weights, Apache-2.0, ungated; same hybrid linear/full-attention family as the 4B).
-    # CANDIDATE: no backend is validated until the exact revision has recorded GPU evidence (bf16 weights, 55.6 GB, exceed the session's 0.5 model share).
+    # `validated_backends` lists "vllm" since 2026-12-29: the exact revision served through the session chat path (ChatService + SessionChatEngine)
+    # from the INSTALLED PyPI wheel 0.1.0a21 on the RTX PRO 6000 (12 checks: identity, arithmetic, instruction, 2.1k-token needle retrieval, token
+    # cap and exact token count, cancel then serve again, frame order, session-grounded answers, one model load, no error frame; max_model_len 4096,
+    # FP8 weights; bf16 weights, 55.6 GB, exceed the session's 0.5 model share).
     "Qwen/Qwen3.5-27B-FP8": {"license": "apache-2.0", "est_vram_mib": 44000,
                              "revision": "97f5941bf617e31c5e237364a8602ce3f03a551a",
-                             "validated_backends": (),
+                             "validated_backends": ("vllm",),
                              "engine_args": {"language_model_only": True},
                              "chat_template_kwargs": {"enable_thinking": False}},
 }
