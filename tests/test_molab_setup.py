@@ -13,13 +13,21 @@ from atalla.runtime import molab_agent as agent, molab_bridge as B, molab_setup 
 from atalla.runtime.api import create_server
 
 
-def overlay_with(path, marker, packages=S.REQUIRED):
+def overlay_with(path, marker, packages=S.REQUIRED, compiled=True):
     for name in packages:
         info = path / f"{name.replace('-', '_')}-1.0.dist-info"
         info.mkdir(parents=True)
         (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n")
     (path / S.MARKER).write_text(marker)
+    if compiled:
+        (path / "libx").mkdir()
+        (path / "libx" / "libx.so.1").write_bytes(b"\x7fELF")
     return str(path)
+
+
+def test_a_folder_restored_without_its_compiled_libraries_is_not_ready(tmp_path):
+    state = S.status(overlay_with(tmp_path / "py_only", S.lock_sha256(), compiled=False), tmp_path / "root")
+    assert state["state"] == "UNTRUSTED" and ".so" in state["detail"]
 
 
 def test_the_shipped_lock_is_the_qualified_one():

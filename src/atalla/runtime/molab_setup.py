@@ -42,6 +42,15 @@ def lock_sha256() -> str:
     return hashlib.sha256(LOCK.read_bytes()).hexdigest()
 
 
+def _has_compiled(folder: Path) -> bool:
+    """True when at least one compiled library is present. A folder restored from a snapshot can keep every .py file and the package metadata
+    while losing all .so files; it then looks complete (marker, dist-info) and fails at the first native import."""
+    for _root, _dirs, files in os.walk(folder):
+        if any(name.endswith(".so") or ".so." in name for name in files):
+            return True
+    return False
+
+
 def _trusted(overlay: Path) -> str | None:
     """None when the overlay is complete and matches the lock, else why not."""
     if overlay.is_symlink() or not overlay.is_dir():
@@ -51,7 +60,11 @@ def _trusted(overlay: Path) -> str | None:
         return "the lock marker is missing or does not match this SDK's lock"
     found = {re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower() for d in metadata.distributions(path=[str(overlay)]) if d.metadata["Name"]}
     missing = [name for name in REQUIRED if name not in found]
-    return f"packages missing: {', '.join(missing)}" if missing else None
+    if missing:
+        return f"packages missing: {', '.join(missing)}"
+    if not _has_compiled(overlay):
+        return "no compiled libraries (.so) are present: the folder was restored without them; install again into a folder that is not synchronised"
+    return None
 
 
 def extras() -> list[str]:
