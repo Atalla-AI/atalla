@@ -50,11 +50,13 @@ def _fp_path() -> str:
     return os.path.join(cloud_worker.ROOT, "login.fp")
 
 
-def login(code: str | None = None, *, relogin: bool = False, authorize: bool = False) -> dict:
+def login(code: str | None = None, *, relogin: bool = False, authorize: bool = False, backend: str | None = None) -> dict:
     """Start (or keep) the Studio relay worker on this host. Returns the sanitized worker state.
 
     A running worker is reused only when no code is given or the given code is for the same Studio session.
     A different code is never ignored: pass ``relogin=True`` to replace the running worker.
+    ``backend`` is "legacy" (the standard-library server, the default) or "asgi" (needs the runtime-api extra); it is never changed silently, and a
+    backend that cannot start here is reported by name before a running worker is touched.
     ``authorize=True`` asks Studio for approval through a link instead of a pasted code (see ``atalla.pairing``).
     """
     from .runtime import cloud_worker
@@ -81,7 +83,9 @@ def login(code: str | None = None, *, relogin: bool = False, authorize: bool = F
         code = pending.wait()
     value = _code(code)
     fingerprint = _fingerprint(value)             # a bad code fails here, before anything is started
-    state = cloud_worker.start(value)
+    state = cloud_worker.start(value, backend=backend) if backend else cloud_worker.start(value)
+    if state.get("state") == "FAILED":
+        return {k: v for k, v in state.items() if k not in ("code", "key", "token")}   # nothing was replaced; do not record a fingerprint
     try:
         os.makedirs(cloud_worker.ROOT, exist_ok=True)
         with open(_fp_path(), "w") as handle:

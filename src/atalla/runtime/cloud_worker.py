@@ -29,6 +29,7 @@ import signal
 import subprocess
 import queue
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -566,11 +567,19 @@ def _state_path() -> str:
     return f"{ROOT}/state.json"
 
 
+def identity() -> dict:
+    """What this process is actually running (never a request): lets a notebook confirm the source and backend that serve Studio."""
+    import atalla
+
+    return {"sdk": atalla.__version__, "source": os.path.dirname(os.path.abspath(atalla.__file__)), "python": sys.version.split()[0],
+            "backend": os.environ.get("ATALLA_RUNTIME_SERVER", "legacy")}
+
+
 def _write_state(**values) -> None:
     os.makedirs(ROOT, exist_ok=True)
     temporary = f"{_state_path()}.{os.getpid()}.tmp"
     with open(temporary, "w") as handle:
-        json.dump({"pid": os.getpid(), "ts": time.time(), **values}, handle)
+        json.dump({"pid": os.getpid(), "ts": time.time(), **identity(), **values}, handle)
     os.replace(temporary, _state_path())
 
 
@@ -602,12 +611,65 @@ def stop() -> dict:
     return {"state": "STOPPED"}
 
 
-def start(code: str) -> dict:
-    """Start (or replace) the detached worker. The code goes through stdin: it is not in the process list, the environment or a file."""
+BACKENDS = ("legacy", "asgi")
+_PROBE = {
+    "legacy": ["cryptography"],
+    "asgi": ["pydantic", "pydantic_core", "pydantic_core._pydantic_core", "fastapi", "uvicorn", "anyio", "cryptography"],
+}
+_PROBE_CODE = """
+import importlib, json, os, sys
+mods = json.loads(sys.argv[1]); out = {"ok": True, "python": sys.version.split()[0], "abi": sys.implementation.cache_tag}
+for name in mods:
+    try:
+        importlib.import_module(name)
+    except BaseException as error:   # a missing native extension is a ModuleNotFoundError, a wrong ABI an ImportError
+        out.update(ok=False, module=name, error=type(error).__name__ + ": " + str(error)[:300]); break
+if out["ok"]:
+    try:
+        import atalla
+        from atalla.runtime import cloud_worker
+        out["source"] = os.path.dirname(os.path.abspath(atalla.__file__)); out["sdk"] = atalla.__version__
+        if "pydantic" in mods:
+            import pydantic
+            class _Probe(pydantic.BaseModel):
+                n: int
+            out["pydantic"] = pydantic.VERSION; assert _Probe(n="3").n == 3
+    except BaseException as error:
+        out.update(ok=False, module="atalla", error=type(error).__name__ + ": " + str(error)[:300])
+print(json.dumps(out))
+"""
+
+
+def preflight(backend: str = "legacy", timeout: float = 60.0) -> dict:
+    """Can a worker with this backend start HERE? Runs in a separate interpreter with this process's environment, touching neither Firebase nor
+    the GPU session. It names the first module that fails (for example a native extension that is missing or built for another Python)."""
+    if backend not in BACKENDS:
+        return {"ok": False, "backend": backend, "error": f"backend must be one of {BACKENDS}"}
+    try:
+        done = subprocess.run([sys.executable, "-c", _PROBE_CODE, json.dumps(_PROBE[backend])], capture_output=True, text=True,
+                              timeout=timeout, cwd=tempfile.gettempdir())
+        found = json.loads(done.stdout.strip().splitlines()[-1])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired) as error:
+        return {"ok": False, "backend": backend, "error": f"the preflight could not run: {type(error).__name__}"}
+    return {**found, "backend": backend}
+
+
+def start(code: str, backend: str | None = None) -> dict:
+    """Start (or replace) the detached worker. The code goes through stdin: it is not in the process list, the environment or a file.
+
+    The replacement is checked first (code format, then a preflight of the chosen backend in a separate interpreter): a usable worker is only
+    stopped once its successor is known to be able to start. The backend is never changed silently: a failed preflight is reported as FAILED."""
     parse_code(code)   # fail here, visibly, on a bad code
+    chosen = backend or os.environ.get("ATALLA_RUNTIME_SERVER", "legacy")
+    checked = preflight(chosen)
+    if not checked["ok"]:
+        return {"state": "FAILED", "detail": f"the {chosen} backend cannot start here: {checked.get('module', '?')}: {checked.get('error', '')}. "
+                                              f"The running worker (if any) was left untouched. Fix the install, or choose backend='legacy' explicitly.",
+                "preflight": checked}
     stop()
     os.makedirs(ROOT, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not re.search(r"TOKEN|SECRET|PASSWORD|CREDENTIAL|_KEY$", k)}
+    env["ATALLA_RUNTIME_SERVER"] = chosen
     with open(f"{ROOT}/worker.log", "a") as log:
         process = subprocess.Popen([sys.executable, "-m", "atalla.runtime.cloud_worker"], stdin=subprocess.PIPE, stdout=log, stderr=log,
                                    env=env, start_new_session=True, cwd=ROOT, text=True)

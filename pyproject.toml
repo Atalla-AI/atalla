@@ -37,6 +37,8 @@ worker = ["cryptography>=42"]
 # Optional FastAPI/ASGI backend for the loopback runtime (atalla runtime serve --server asgi). Not needed by the SDK or the molab worker.
 runtime-api = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "anyio>=4.1,<5"]
 marimo = ["marimo>=0.26,<0.27"]
+# Everything the Studio notebook connection needs on one line: atalla.login(code, backend="asgi").
+studio = ["cryptography>=42", "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "anyio>=4.1,<5"]
 # GPU extras name only packages whose installation was checked, with pip's own resolver in a dry run, to leave molab's preinstalled
 # Python 3.13 environment (polars 2.0, pyarrow 26, numba 0.68, torch 2.11 pinning cuda-toolkit 13.0.2) untouched. They are NOT GPU
 # validation: no operation has run on a GPU yet. cuDF, cuDF-Polars, Dask-cuDF, cuML and cuGraph are deliberately not extras: they cannot be

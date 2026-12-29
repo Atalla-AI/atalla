@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Added
+- `atalla.login(code, backend="asgi"|"legacy")`: the backend is chosen explicitly and never swapped silently. Before a running Studio worker is
+  stopped, a separate interpreter checks that the replacement can start (`atalla.runtime.cloud_worker.preflight`); the first failing module is
+  named (for example `pydantic_core._pydantic_core`) and the running worker is left untouched.
+- The worker state (`atalla.status()`) reports the SDK version, the source directory, the Python version and the backend that are actually running.
+- `studio` extra: `pip install "atalla-ai[studio]"` = the worker (cryptography) plus the ASGI runtime (fastapi, uvicorn, anyio).
+- Relay streaming: the first text leaves at once and later fragments are coalesced for 100 ms (was a 0.3 s sleep per chunk); a streaming listener
+  wakes an idle worker as soon as a request is written; one briefing per 5 s per session; exact token counts through the adaptive engine.
+
+Troubleshooting
+- `ModuleNotFoundError: No module named 'pydantic_core._pydantic_core'`: a folder on `PYTHONPATH` holds a copy of pydantic whose compiled
+  extension is missing or built for another Python, and it shadows the working one. Do not copy packages by hand; install with
+  `pip install "atalla-ai[studio]"` into the notebook's environment, or remove the folder from `PYTHONPATH`.
+
 ## 0.1.0a20
 
 Fixed
