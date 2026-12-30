@@ -46,6 +46,9 @@ class VllmModel:
     def token_count(self, request_id):
         return self.engine.token_count(request_id)
 
+    def finish_reason(self, request_id):
+        return self.engine.finish_reason(request_id)   # "stop" or "length" as vLLM reported it
+
     def __init__(self, config: dict):
         from ..inference import models
         from ..inference.engine import VllmEngine
@@ -86,7 +89,7 @@ def handlers(model, config: dict, load_s: float) -> dict:
         served["requests"] += 1
         total = time.perf_counter() - started
         cancelled = bool(getattr(model, "engine", None) and model.engine.was_cancelled(request_id)) or request_id in getattr(model, "cancelled", ())
-        return {"text": "".join(parts), "finish_reason": "cancelled" if cancelled else "stop", "ttft_s": round(first or total, 4),
+        return {"text": "".join(parts), "finish_reason": "cancelled" if cancelled else (getattr(model, "finish_reason", lambda _r: None)(request_id) or "stop"), "ttft_s": round(first or total, 4),
                 "total_s": round(total, 4), "chunks": len(parts), "provenance": model.provenance,
                 "tokens": getattr(model, "token_count", lambda _r: None)(request_id), "model_id": config.get("model_id")}
 
