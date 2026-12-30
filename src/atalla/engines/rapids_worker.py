@@ -831,13 +831,21 @@ def op_diag_raft_dask(workdir, request, cupy, cudf):
         child = subprocess.Popen([sys.executable, "-I", "-u", "-c", RAFT_DASK_CHILD, json.dumps(sys.path[:8])], stdout=subprocess.PIPE,
                                  stderr=errors, text=True, start_new_session=True)
         try:
-            out, _ = child.communicate(timeout=RAFT_DASK_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)   # the cluster's worker processes are in the same group; nothing else is signalled
-            out, _ = child.communicate()
-            errors.seek(0)
-            raise WorkerError("RAFT_DASK_COMMS_TIMEOUT", f"RAFT communicator did not finish in {RAFT_DASK_TIMEOUT_S} s; last stage: {last_stage(out)}; "
-                                                         f"stderr: {scrub_tail(errors.read())}") from None
+            try:
+                out, _ = child.communicate(timeout=RAFT_DASK_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)   # the cluster's worker processes are in the same group; nothing else is signalled
+                out, _ = child.communicate()
+                errors.seek(0)
+                raise WorkerError("RAFT_DASK_COMMS_TIMEOUT", f"RAFT communicator did not finish in {RAFT_DASK_TIMEOUT_S} s; last stage: {last_stage(out)}; "
+                                                             f"stderr: {scrub_tail(errors.read())}") from None
+        finally:
+            # The Dask worker processes live in the child's group. When the child itself dies (a segmentation fault in communicator
+            # initialisation was seen on molab) they used to be left running and orphaned, holding GPU memory and ports for the next attempt.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass   # the whole group already exited
         errors.seek(0)
         tail = scrub_tail(errors.read())
     if child.returncode != 0:
