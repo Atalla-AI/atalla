@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0a22
+
+Changed
+- `Qwen/Qwen3.5-27B-FP8` is admitted for the vLLM backend (`validated_backends=("vllm",)`): 12 engine checks through the session chat path from the
+  installed a21 wheel on an RTX PRO 6000 Blackwell, synthetic prompts, one session (evidence record in atalla-operations `dec29/`). Studio now labels
+  its replies GPU_VALIDATED instead of UNVERIFIED. Not a latency benchmark.
+
+Fixed
+- The model worker reports vLLM's finish reason: `length` when the token cap ended the reply (it always said `stop`).
+
 ## 0.1.0a21
 
 Added
