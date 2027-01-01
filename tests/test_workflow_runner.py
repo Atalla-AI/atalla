@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from support.fake_gpu import FakeGpu, Session, make_tables
 
 FIXTURE = Path(__file__).parent / "fixtures" / "studio-workflows.json"
-STUDIO = Path(__file__).resolve().parents[2] / "atalla-studio/src/lib/generated/workflows.json"
+STUDIO = Path(__file__).resolve().parents[2] / "atalla-studio/src/generated/workflows.json"
 SAMPLES = json.loads(FIXTURE.read_text())
 BY_ID = {w["id"]: w for w in SAMPLES}
 ANALYZE = [w["id"] for w in SAMPLES if w["category"] == "analyze"]
@@ -41,7 +41,7 @@ def run(r, wid, key=None, **kw):
 
 def test_fixture_matches_studio_when_the_checkout_is_present():
     if STUDIO.exists():
-        assert json.loads(STUDIO.read_text()) == SAMPLES, "copy atalla-studio/src/lib/generated/workflows.json to atalla/tests/fixtures/studio-workflows.json"
+        assert json.loads(STUDIO.read_text()) == SAMPLES, "copy atalla-studio/src/generated/workflows.json to atalla/tests/fixtures/studio-workflows.json"
 
 
 def test_the_19_templates_keep_their_ids_and_categories():
