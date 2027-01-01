@@ -63,7 +63,7 @@ def test_chat_frames_conform():
 
 
 def test_workflow_contract_accepts_the_shipped_samples():
-    samples = json.loads((ROOT.parent / "atalla-studio" / "src" / "lib" / "generated" / "workflows.json").read_text()) if (ROOT.parent / "atalla-studio").exists() else []
+    samples = json.loads((ROOT.parent / "atalla-studio" / "src" / "generated" / "workflows.json").read_text()) if (ROOT.parent / "atalla-studio").exists() else []
     if not samples:
         pytest.skip("Studio checkout not present")
     assert len(samples) >= 19
