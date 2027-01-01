@@ -12,6 +12,14 @@ from atalla.tracking import (BundleRejected, JournalCorrupt, RunConflict, RunSta
 ROWS, DISTINCT = 20_000, 15_000   # every id below 15000 appears once, ids 15000..19999 repeat an earlier row exactly
 
 
+
+def _src_env():
+    """This checkout's src first, then whatever the test interpreter already needs (its dependencies): a bare PYTHONPATH=src would hide them."""
+    import os
+    import pathlib
+    src = str(pathlib.Path(__file__).resolve().parents[1] / "src")
+    return {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH", "")]))}
+
 def make_csv(path):
     lines = ["id,group,message"]
     for i in range(ROWS):
@@ -33,7 +41,7 @@ def start(work, **kw):
 def test_lazy_export_and_import_stays_light():
     import subprocess, sys
     code = "import sys, atalla; print('atalla.tracking' in sys.modules, 'torch' in sys.modules)"
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "src"}).stdout.split()
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=_src_env()).stdout.split()
     assert out == ["False", "False"]
 
 

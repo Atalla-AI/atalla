@@ -7,6 +7,14 @@ from atalla import studio
 from atalla.runtime import cloud_worker
 
 
+
+def _src_env():
+    """This checkout's src first, then whatever the test interpreter already needs (its dependencies): a bare PYTHONPATH=src would hide them."""
+    import os
+    import pathlib
+    src = str(pathlib.Path(__file__).resolve().parents[1] / "src")
+    return {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH", "")]))}
+
 def make_code() -> str:
     import base64
 
@@ -73,5 +81,5 @@ def test_logout_and_status_delegate(fake):
 def test_import_stays_light():
     import subprocess, sys
     out = subprocess.run([sys.executable, "-c", "import sys, atalla; print('atalla.studio' in sys.modules, 'atalla.runtime.cloud_worker' in sys.modules)"],
-                         capture_output=True, text=True, env={**__import__("os").environ, "PYTHONPATH": "src"}).stdout.split()
+                         capture_output=True, text=True, env=_src_env()).stdout.split()
     assert out == ["False", "False"]
