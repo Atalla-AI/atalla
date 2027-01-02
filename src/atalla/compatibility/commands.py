@@ -117,7 +117,7 @@ def recover(open_issues: Path, events_path: Path, scan_path: Path):
 
 
 def issues(events_path: Path, existing: Path | None, max_new: int):
-    known = set(_load(existing)) if existing and Path(existing).exists() else set()
+    known = _load(existing) if existing and Path(existing).exists() else []
     return upstream.issue_plan(_load(events_path)["events"], known, max_new=max_new), 0
 
 

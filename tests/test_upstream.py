@@ -211,6 +211,33 @@ def test_issue_plan_dedupes_and_bounds():
     assert upstream.issue_plan(events, {e["fingerprint"] for e in events})["new"] == []
 
 
+def test_a_stale_snapshot_is_one_finding_whatever_its_age_and_old_issues_still_match():
+    events = [upstream.event("STALE_OBSERVATION", "environment", f"snapshot is {d} days old; molab may have changed", severity="warn") for d in (11, 19, 20)]
+    assert len({e["fingerprint"] for e in events}) == 1
+    plan = upstream.issue_plan(events, [])
+    assert len(plan["new"]) == 1 and plan["deferred_over_budget"] == 0
+    legacy = {"number": 29, "title": "[compat] STALE_OBSERVATION: environment", "body": "<!-- atalla-fp:" + "c" * 20 + " -->", "state": "OPEN"}
+    assert upstream.issue_plan(events, [legacy])["new"] == []
+    # closed and seen again -> file again; a closed version-bound finding stays suppressed
+    assert len(upstream.issue_plan(events, [{**legacy, "state": "CLOSED"}])["new"]) == 1
+    yanked = upstream.event("YANKED", "numpy", "1.1 is yanked upstream", "1.1", "warn")
+    filed = {"title": "[compat] YANKED: numpy", "body": f"<!-- atalla-fp:{yanked['fingerprint']} -->", "state": "CLOSED"}
+    assert upstream.issue_plan([yanked], [filed])["new"] == []
+    other = upstream.event("YANKED", "numpy", "1.2 is yanked upstream", "1.2", "warn")
+    assert len(upstream.issue_plan([yanked, other], [filed])["new"]) == 1
+
+
+def test_recovery_marks_later_copies_as_duplicates_and_closes_them_all_once_resolved():
+    issues = [{"number": n, "title": "[compat] STALE_OBSERVATION: environment", "body": f"<!-- atalla-fp:{n:020x} -->"} for n in (31, 29, 30)]
+    live = [upstream.event("STALE_OBSERVATION", "environment", "snapshot is 25 days old", severity="warn")]
+    plan = upstream.recovery_plan(issues, live, {"complete": True, "packages": {}})
+    assert [(d["number"], d["canonical"]) for d in plan["duplicates"]] == [(30, 29), (31, 29)]
+    assert [k["number"] for k in plan["keep"]] == [29] and plan["close"] == []
+    resolved = upstream.recovery_plan(issues, [], {"complete": True, "packages": {}, "generated": "2027-01-02T00:00:00Z"})
+    assert sorted(c["number"] for c in resolved["close"]) == [29, 30, 31] and resolved["duplicates"] == []
+    assert upstream.recovery_plan(issues, [], {"complete": False, "packages": {}})["close"] == []
+
+
 def test_static_candidate_check_is_metadata_only_and_flags_direct_conflicts():
     snap = snapshot(polars="2.0.0", numpy="2.4.6")
     result = {"name": "cudf-cu13", "releases": [
