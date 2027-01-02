@@ -786,7 +786,9 @@ def allreduce(session):
     return bool(perform_test_comms_allreduce(local_handle(session, dask_worker=get_worker()), 0))
 print("STAGE cluster", flush=True)
 with LocalCUDACluster(CUDA_VISIBLE_DEVICES="0", n_workers=1, processes=True, silence_logs=40) as cluster, Client(cluster) as client:
-    comms = Comms(client=client)
+    # The NCCL root must live in the worker: with the default (scheduler, in this process) or "client", Comms.init() hangs or segfaults on molab
+    # (Atalla-AI/atalla#90, isolated 2027-01-02). "worker" is a documented placement of raft_dask.common.Comms.
+    comms = Comms(client=client, nccl_root_location="worker")
     print("STAGE comms_init", flush=True)
     comms.init()
     try:
