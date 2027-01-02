@@ -50,3 +50,8 @@ def test_an_already_gone_group_is_not_an_error(monkeypatch):
     with pytest.raises(rw.WorkerError) as info:
         rw.op_diag_raft_dask(None, None, None, None)
     assert info.value.code == "RAFT_DASK_COMMS_FAILED"
+
+
+def test_the_child_roots_nccl_in_the_worker():
+    """atalla#90: the default (scheduler) and client NCCL roots hang or segfault on molab; the documented worker placement initialises."""
+    assert 'Comms(client=client, nccl_root_location="worker")' in rw.RAFT_DASK_CHILD
