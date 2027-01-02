@@ -503,7 +503,7 @@ def env_recover(open_issues: Path, events: Path, scan: Path):
 
 
 @command(env_app, "issues")
-def env_issues(events: Path, existing: Annotated[Optional[Path], typer.Option("--existing", help="JSON list of fingerprints already filed.")] = None,
+def env_issues(events: Path, existing: Annotated[Optional[Path], typer.Option("--existing", help="JSON list of filed fingerprints and/or issues {title,body,state}.")] = None,
                max_new: Annotated[int, typer.Option("--max-new")] = 5):
     """Plan deduplicated, bounded issue proposals from drift events (does not create anything)."""
     from .compatibility import commands

@@ -373,8 +373,13 @@ def _edges(requires):
     return out
 
 
+# kinds whose detail text changes between scans (an age in days, a count, a transient reason) while the finding stays the same: identity is kind + package
+VOLATILE = ("STALE_OBSERVATION", "STALE_SCAN", "SCAN_INCOMPLETE", "STALE_CACHED_OBSERVATION", "UPSTREAM_UNAVAILABLE", "PARTIAL_METADATA")
+
+
 def event(kind: str, package: str, detail: str, version: str | None = None, severity: str = "info") -> dict:
-    fp = hashlib.sha256(f"{kind}|{package}|{version}|{detail}".encode()).hexdigest()[:20]
+    cause = "" if kind in VOLATILE else detail
+    fp = hashlib.sha256(f"{kind}|{package}|{version}|{cause}".encode()).hexdigest()[:20]
     return {"kind": kind, "package": package, "version": version, "detail": detail, "severity": severity, "fingerprint": fp}
 
 
@@ -464,37 +469,72 @@ def static_candidate_check(scan_package_result: dict, snapshot: dict) -> list[di
     return out
 
 
-def issue_plan(events: list[dict], existing_fingerprints: set[str], *, max_new: int = 5) -> dict:
-    """Deduplicated, bounded issue proposals: only warn-level events, skipping fingerprints already filed."""
-    candidates = [e for e in events if e["severity"] == "warn" and e["fingerprint"] not in existing_fingerprints]
+def issue_fingerprint(issue: dict) -> str | None:
+    """The identity of an already filed automated issue. For volatile kinds it comes from the title, so markers written by older releases
+    (which hashed the detail text) still match; for version-bound findings the marker in the body is the identity."""
+    title, marker = _TITLE.match(issue.get("title") or ""), _FP.search(issue.get("body") or "")
+    if title and title.group(1) in VOLATILE:
+        return event(title.group(1), title.group(2), "")["fingerprint"]
+    return marker.group(1) if marker else None
+
+
+def _filed(existing) -> set[str]:
+    """Fingerprints that suppress a new issue. ``existing`` holds fingerprint strings and/or issue records {title, body, state}.
+    A closed issue of a volatile kind does not suppress: the finding came back and is worth filing again."""
+    known = set()
+    for item in existing:
+        if isinstance(item, str):
+            known.add(item)
+            continue
+        title = _TITLE.match(item.get("title") or "")
+        closed = str(item.get("state", "")).upper() == "CLOSED"
+        fp = issue_fingerprint(item)
+        if fp and not (closed and title and title.group(1) in VOLATILE):
+            known.add(fp)
+    return known
+
+
+def issue_plan(events: list[dict], existing, *, max_new: int = 5) -> dict:
+    """Deduplicated, bounded issue proposals: only warn-level events, skipping findings already filed."""
+    known = _filed(existing)
+    warn = {e["fingerprint"]: e for e in events if e["severity"] == "warn"}
+    candidates = [e for fp, e in warn.items() if fp not in known]
     fresh = candidates[:max_new]
     return {"new": [{"title": f"[compat] {e['kind']}: {e['package']}",
                      "body": f"{e['detail']}\n\nMetadata observation only; no GPU profile is promoted or demoted by it.\n\n<!-- atalla-fp:{e['fingerprint']} -->",
                      "labels": ["compatibility", "automated"], "fingerprint": e["fingerprint"]} for e in fresh],
-            "suppressed_duplicates": len([e for e in events if e["fingerprint"] in existing_fingerprints]),
+            "suppressed_duplicates": len(warn) - len(candidates),
             "deferred_over_budget": max(0, len(candidates) - max_new)}
 
 
 _FP = re.compile(r"atalla-fp:([0-9a-f]{20})")
 _TITLE = re.compile(r"^\[compat\] ([A-Z_]+): (.+)$")
 # kinds whose cause can be re-checked from a scan alone; anything else needs a person
-RECOVERABLE = ("UPSTREAM_UNAVAILABLE", "BASELINE_VERSION_REMOVED", "PARTIAL_METADATA", "STALE_CACHED_OBSERVATION", "SCAN_INCOMPLETE")
+RECOVERABLE = ("UPSTREAM_UNAVAILABLE", "BASELINE_VERSION_REMOVED", "PARTIAL_METADATA", "STALE_CACHED_OBSERVATION", "SCAN_INCOMPLETE",
+               "STALE_OBSERVATION", "STALE_SCAN")
+_NOT_A_PACKAGE = ("environment", "scanner")   # findings about the scan itself: a complete scan that no longer emits them has re-checked them
 
 
 def recovery_plan(open_issues: list[dict], events: list[dict], scan_result: dict) -> dict:
     """Which open automated issues are resolved by the CURRENT scan, with the evidence. Close only when: the fingerprint is no longer emitted AND the
     package was actually read this time (observed, or classified as a non-public origin). A package that was not scanned (budget) keeps its issue.
-    Nothing here closes anything; the caller applies `close` and writes the reason into the issue."""
+    ``duplicates`` are later issues filed for a finding that an earlier open issue already tracks.
+    Nothing here closes anything; the caller applies `close`/`duplicates` and writes the reason into the issue."""
     live = {e["fingerprint"] for e in events}
-    close, keep = [], []
-    for issue in open_issues:
+    close, keep, duplicates, canonical = [], [], [], {}
+    for issue in sorted(open_issues, key=lambda i: i.get("number") or 0):
         match, title = _FP.search(issue.get("body") or ""), _TITLE.match(issue.get("title") or "")
         if not match or not title:
             keep.append({"number": issue.get("number"), "why": "not an automated compatibility issue (no fingerprint/title)"})
             continue
-        fp, kind, package = match.group(1), title.group(1), title.group(2)
+        fp, kind, package = issue_fingerprint(issue), title.group(1), title.group(2)
         entry = scan_result.get("packages", {}).get(package)
-        if fp in live:
+        if package in _NOT_A_PACKAGE and scan_result.get("complete", True):
+            entry = {"state": "OBSERVED"}
+        first = canonical.setdefault(fp, issue.get("number"))
+        if fp in live and first != issue.get("number"):
+            duplicates.append({"number": issue.get("number"), "canonical": first, "fingerprint": fp})
+        elif fp in live:
             keep.append({"number": issue.get("number"), "why": "the same finding is still present"})
         elif kind not in RECOVERABLE:
             keep.append({"number": issue.get("number"), "why": f"{kind} needs a person to review"})
@@ -504,4 +544,4 @@ def recovery_plan(open_issues: list[dict], events: list[dict], scan_result: dict
             close.append({"number": issue.get("number"), "fingerprint": fp, "package": package,
                           "evidence": f"current scan state {entry['state']}" + (f" ({entry.get('origin')})" if entry.get("origin") else ""),
                           "scan_generated": scan_result.get("generated")})
-    return {"close": close, "keep": keep}
+    return {"close": close, "keep": keep, "duplicates": duplicates}
